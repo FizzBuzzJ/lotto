@@ -70,5 +70,5 @@ def write(draws: Sequence[Draw], path: Path = WEB_DATA_FILE) -> Path:
     payload = json.dumps(build(draws), ensure_ascii=False, separators=(",", ":"))
     path.parent.mkdir(parents=True, exist_ok=True)
     # JSON이 아니라 스크립트로 저장한다. 서버 없이 index.html을 더블클릭해 열어도 읽히게 하기 위함.
-    path.write_text(f"window.LOTTO_DATA = {payload};\n", encoding="utf-8")
+    path.write_text(f"window.LOTTO_DATA = {payload};\n", encoding="utf-8", newline="\n")
     return path

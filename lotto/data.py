@@ -128,7 +128,7 @@ def load(path: Path = DATA_FILE) -> list[Draw]:
 def save(draws: list[Draw], path: Path = DATA_FILE) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")  # 운영체제와 무관하게 같은 줄바꿈으로 저장
         writer.writerow(_CSV_HEADER)
         for d in sorted(draws, key=lambda d: d.round):
             writer.writerow([d.round, d.date, *d.numbers, d.bonus, *d.winners, *d.amounts, d.sales])
