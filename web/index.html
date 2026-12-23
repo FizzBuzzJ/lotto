@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+  <title>로또 6/45 번호 도우미</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="app-header">
+      <h1>로또 6/45 번호 도우미</h1>
+      <p id="data-note" class="muted"></p>
+    </header>
+
+    <section id="latest" class="card" aria-label="최근 추첨 결과"></section>
+
+    <nav class="tabs" role="tablist" aria-label="화면 선택">
+      <button role="tab" id="tab-pick" aria-controls="panel-pick" aria-selected="true">번호 뽑기</button>
+      <button role="tab" id="tab-saved" aria-controls="panel-saved" aria-selected="false">내 번호</button>
+      <button role="tab" id="tab-stats" aria-controls="panel-stats" aria-selected="false">통계</button>
+      <button role="tab" id="tab-verify" aria-controls="panel-verify" aria-selected="false">전략 검증</button>
+    </nav>
+
+    <main>
+      <section id="panel-pick" role="tabpanel" aria-labelledby="tab-pick"></section>
+      <section id="panel-saved" role="tabpanel" aria-labelledby="tab-saved" hidden></section>
+      <section id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden></section>
+      <section id="panel-verify" role="tabpanel" aria-labelledby="tab-verify" hidden></section>
+    </main>
+
+    <footer class="app-footer muted">
+      <p>어떤 번호든 1등 확률은 8,145,060분의 1로 같습니다. 이 도구는 당첨 확률을 높이지 못하며, 당첨됐을 때 나눠 갖는 인원을 줄이는 데만 도움이 됩니다.</p>
+      <p>당첨 결과 출처: 동행복권. 복권은 여유 자금으로 즐기세요.</p>
+    </footer>
+  </div>
+
+  <noscript><p style="padding:16px">이 페이지는 자바스크립트가 필요합니다.</p></noscript>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

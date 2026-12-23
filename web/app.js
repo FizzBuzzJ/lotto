@@ -1,0 +1,825 @@
+"use strict";
+/*
+ * 로또 6/45 번호 도우미 (웹앱)
+ *
+ * 당첨 결과와 무거운 계산(인기도 추정, 검증, 백테스트)은 Python이 data.js에 담아 준다.
+ * 여기서는 그 데이터를 읽어 화면을 그리고, 번호 생성만 브라우저에서 직접 한다.
+ * 번호 생성 규칙은 lotto/strategies.py와 같아야 한다. 한쪽을 고치면 다른 쪽도 고칠 것.
+ */
+(function () {
+  const DATA = window.LOTTO_DATA;
+
+  // ---- DOM 도우미 ---------------------------------------------------------
+  const $ = (selector, root = document) => root.querySelector(selector);
+
+  function fill(el, attrs, children) {
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value == null || value === false) continue;
+      if (key === "class") el.setAttribute("class", value);
+      else if (key === "text") el.textContent = value;
+      else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+      else el.setAttribute(key, value === true ? "" : value);
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child == null || child === false) continue;
+      el.append(child.nodeType ? child : document.createTextNode(String(child)));
+    }
+    return el;
+  }
+  const h = (tag, attrs, ...children) => fill(document.createElement(tag), attrs, children);
+  const svg = (tag, attrs, ...children) =>
+    fill(document.createElementNS("http://www.w3.org/2000/svg", tag), attrs, children);
+  /** el의 내용을 children으로 바꾼다. 배열과 null이 섞여 있어도 된다. */
+  function mount(el, ...children) {
+    el.replaceChildren();
+    return fill(el, null, children);
+  }
+
+  if (!DATA || !DATA.draws || !DATA.draws.length) {
+    mount($("main"), h("div", { class: "card" },
+        h("h2", { text: "당첨 데이터를 찾지 못했습니다" }),
+        h("p", { class: "muted", text: "PC에서 python -m lotto update 를 실행해 web/data.js 를 만든 뒤 다시 열어 주세요." })));
+    return;
+  }
+
+  // ---- 데이터 -------------------------------------------------------------
+  const draws = DATA.draws.map((r) => ({
+    round: r[0],
+    date: r[1],
+    numbers: r.slice(2, 8),
+    bonus: r[8],
+    firstWinners: r[9],
+    amounts: r.slice(10, 15), // 1~5등 1인당 당첨금
+  }));
+  const byRound = new Map(draws.map((d) => [d.round, d]));
+  const last = draws[draws.length - 1];
+  const nextRound = last.round + 1;
+  const beta = [0].concat(DATA.popularity.beta); // 인덱스 = 번호
+  const strategyInfo = new Map(DATA.strategies.map((s) => [s.name, s]));
+  const ALL_NUMBERS = Array.from({ length: 45 }, (_, i) => i + 1);
+
+  // ---- 표시 형식 ----------------------------------------------------------
+  const nf = new Intl.NumberFormat("ko-KR");
+  const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  function parseDate(text) {
+    const [y, m, d] = text.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+  function formatDate(date) {
+    return `${date.getMonth() + 1}월 ${date.getDate()}일(${WEEKDAYS[date.getDay()]})`;
+  }
+  function formatWon(amount) {
+    if (amount >= 1e8) return `${(amount / 1e8).toFixed(1)}억원`;
+    if (amount >= 1e4) return `${nf.format(Math.round(amount / 1e4))}만원`;
+    return `${nf.format(amount)}원`;
+  }
+  const signed = (value, digits = 1) => `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(digits)}`;
+
+  const nextDrawDate = new Date(parseDate(last.date).getTime() + 7 * 86400000);
+
+  // ---- 통계 계산 ----------------------------------------------------------
+  const sum = (values) => values.reduce((a, b) => a + b, 0);
+  const oddCount = (numbers) => numbers.filter((n) => n % 2).length;
+
+  function longestRun(sorted) {
+    let best = 1, run = 1;
+    for (let i = 1; i < sorted.length; i++) {
+      run = sorted[i] === sorted[i - 1] + 1 ? run + 1 : 1;
+      best = Math.max(best, run);
+    }
+    return best;
+  }
+  function frequency(list) {
+    const counts = new Array(46).fill(0);
+    for (const d of list) for (const n of d.numbers) counts[n]++;
+    return counts;
+  }
+  /** 번호별로 마지막 출현 이후 지난 회차 수. 범위 안에 한 번도 없으면 list.length */
+  function gaps(list) {
+    const result = new Array(46).fill(list.length);
+    for (let back = 0; back < list.length; back++) {
+      for (const n of list[list.length - 1 - back].numbers) {
+        if (result[n] === list.length) result[n] = back;
+      }
+    }
+    return result;
+  }
+  function percentile(sorted, q) {
+    const pos = q * (sorted.length - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.min(lo + 1, sorted.length - 1);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+  function erfc(x) {
+    if (x < 0) return 2 - erfc(-x);
+    const t = 1 / (1 + 0.3275911 * x);
+    const poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return poly * Math.exp(-x * x);
+  }
+  /** 번호별 출현 횟수가 '모두 같은 확률'과 맞는지 검정. lotto/stats.py와 같은 계산 */
+  function chiSquare(list) {
+    const counts = frequency(list).slice(1);
+    const expected = (list.length * 6) / 45;
+    const stat = sum(counts.map((c) => (c - expected) ** 2 / expected)) * (44 / 39);
+    const df = 44;
+    const z = (Math.cbrt(stat / df) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
+    return { stat, df, p: 0.5 * erfc(z / Math.SQRT2) };
+  }
+  function comb(n, k) {
+    let result = 1;
+    for (let i = 1; i <= k; i++) result = (result * (n - k + i)) / i;
+    return result;
+  }
+  /** 무작위일 때 홀수가 k개일 확률 (홀수 23개, 짝수 22개 중 6개) */
+  const oddTheory = (k) => (comb(23, k) * comb(22, 6 - k)) / comb(45, 6);
+
+  // ---- 번호 생성 (lotto/strategies.py와 같은 규칙) --------------------------
+  function rand() {
+    const buffer = new Uint32Array(1);
+    crypto.getRandomValues(buffer);
+    return buffer[0] / 4294967296;
+  }
+  function sampleSix() {
+    const pool = ALL_NUMBERS.slice();
+    for (let i = 0; i < 6; i++) {
+      const j = i + Math.floor(rand() * (pool.length - i));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, 6).sort((a, b) => a - b);
+  }
+  function weightedPick(weights) {
+    const pool = ALL_NUMBERS.slice();
+    const w = pool.map((n) => weights[n]);
+    const chosen = [];
+    for (let k = 0; k < 6; k++) {
+      let r = rand() * sum(w);
+      let idx = 0;
+      for (; idx < w.length - 1; idx++) {
+        r -= w[idx];
+        if (r < 0) break;
+      }
+      chosen.push(pool[idx]);
+      pool.splice(idx, 1);
+      w.splice(idx, 1);
+    }
+    return chosen.sort((a, b) => a - b);
+  }
+  function shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+  const keyOf = (numbers) => numbers.join("-");
+
+  function unique(count, pickOne) {
+    const seen = new Set();
+    const tickets = [];
+    while (tickets.length < count) {
+      const ticket = pickOne();
+      if (!seen.has(keyOf(ticket))) {
+        seen.add(keyOf(ticket));
+        tickets.push(ticket);
+      }
+    }
+    return tickets;
+  }
+
+  /** 사람들이 수동으로 자주 찍는 모양에 주는 벌점 (strategies.py의 pattern_penalty) */
+  function patternPenalty(sorted) {
+    let penalty = 0;
+    if (sorted[5] <= 31) penalty += 0.5; // 생일로만 만든 조합
+    if (longestRun(sorted) >= 3) penalty += 0.3; // 3개 이상 연속
+    const steps = new Set(sorted.slice(1).map((n, i) => n - sorted[i]));
+    if (steps.size === 1) penalty += 1.0; // 같은 간격
+    const columns = new Array(7).fill(0);
+    const rows = new Array(7).fill(0);
+    for (const n of sorted) {
+      columns[(n - 1) % 7]++;
+      rows[Math.floor((n - 1) / 7)]++;
+    }
+    if (Math.max(...columns) >= 4 || Math.max(...rows) >= 4) penalty += 0.4; // 용지상 한 줄
+    return penalty;
+  }
+  /** 겹침 지수: 1이 평균. 낮을수록 같은 조합을 고른 사람이 적다. */
+  const crowdIndex = (numbers) => Math.exp(sum(numbers.map((n) => beta[n])) + patternPenalty(numbers));
+
+  const allSums = draws.map((d) => sum(d.numbers)).sort((a, b) => a - b);
+  const sumRange = [percentile(allSums, 0.1), percentile(allSums, 0.9)];
+
+  const generators = {
+    random: (count) => unique(count, sampleSix),
+    hot(count, params) {
+      const weights = frequency(draws.slice(-params.window)).map((c) => c + 1);
+      return unique(count, () => weightedPick(weights));
+    },
+    cold(count, params) {
+      const weights = gaps(draws).map((g) => Math.min(g, params.cap) + 1);
+      return unique(count, () => weightedPick(weights));
+    },
+    balanced(count) {
+      const accept = (t) => {
+        const odd = oddCount(t);
+        const total = sum(t);
+        const decades = new Array(5).fill(0);
+        for (const n of t) decades[Math.floor((n - 1) / 10)]++;
+        return odd >= 2 && odd <= 4 && total >= sumRange[0] && total <= sumRange[1]
+          && longestRun(t) <= 2 && Math.max(...decades) <= 3;
+      };
+      return unique(count, () => {
+        for (;;) {
+          const ticket = sampleSix();
+          if (accept(ticket)) return ticket;
+        }
+      });
+    },
+    unpopular(count, params) {
+      // 무작위 후보를 많이 만든 뒤, 겹침 지수가 낮은 쪽에서 서로 덜 겹치는 조합을 고른다.
+      const pool = unique(Math.max(params.candidates, count * 10), sampleSix);
+      pool.sort((a, b) => crowdIndex(a) - crowdIndex(b));
+      const shortlist = shuffle(pool.slice(0, Math.max(count, Math.floor(pool.length * params.keep))));
+      const tickets = [];
+      const leftovers = [];
+      for (const ticket of shortlist) {
+        const overlapsLittle = tickets.every((t) => t.filter((n) => ticket.includes(n)).length <= params.maxOverlap);
+        if (overlapsLittle) {
+          tickets.push(ticket);
+          if (tickets.length === count) return tickets;
+        } else {
+          leftovers.push(ticket);
+        }
+      }
+      return tickets.concat(leftovers.slice(0, count - tickets.length));
+    },
+  };
+
+  function generate(strategyName, count) {
+    return generators[strategyName](count, strategyInfo.get(strategyName).params || {});
+  }
+
+  /** 당첨 등수(1~5), 낙첨이면 0 */
+  function rankOf(numbers, draw) {
+    const matched = numbers.filter((n) => draw.numbers.includes(n)).length;
+    if (matched === 6) return 1;
+    if (matched === 5) return numbers.includes(draw.bonus) ? 2 : 3;
+    if (matched === 4) return 4;
+    if (matched === 3) return 5;
+    return 0;
+  }
+
+  // ---- 저장한 번호 (이 브라우저에만 보관) -----------------------------------
+  const STORAGE_KEY = "lotto645.saved.v1";
+  const store = {
+    items: [],
+    load() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        this.items = Array.isArray(parsed) ? parsed.filter((x) => x && Array.isArray(x.numbers) && x.round) : [];
+      } catch (error) {
+        this.items = [];
+      }
+    },
+    persist() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.items));
+      } catch (error) {
+        // 저장소를 쓸 수 없는 환경(사생활 보호 모드 등)에서는 화면에만 유지된다.
+      }
+    },
+    has(round, numbers) {
+      return this.items.some((x) => x.round === round && keyOf(x.numbers) === keyOf(numbers));
+    },
+    toggle(round, numbers, strategy) {
+      if (this.has(round, numbers)) {
+        this.items = this.items.filter((x) => !(x.round === round && keyOf(x.numbers) === keyOf(numbers)));
+      } else {
+        this.items.push({ round, numbers, strategy, savedAt: Date.now() });
+      }
+      this.persist();
+    },
+    removeRound(round) {
+      this.items = this.items.filter((x) => x.round !== round);
+      this.persist();
+    },
+  };
+  store.load();
+
+  // ---- 공통 화면 조각 -------------------------------------------------------
+  function ball(number, extraClass) {
+    const group = Math.min(4, Math.floor((number - 1) / 10));
+    return h("span", { class: `ball g${group}${extraClass ? " " + extraClass : ""}`, text: number });
+  }
+  function ballRow(numbers, bonus) {
+    return h("div", { class: "balls" },
+      numbers.map((n) => ball(n)),
+      bonus ? [h("span", { class: "plus", text: "+", "aria-label": "보너스" }), ball(bonus)] : null);
+  }
+  function table(headers, rows, rowClass) {
+    return h("div", { class: "table-wrap" },
+      h("table", null,
+        h("thead", null, h("tr", null, headers.map((text) => h("th", { scope: "col", text })))),
+        h("tbody", null, rows.map((cells, i) =>
+          h("tr", { class: rowClass ? rowClass(i) : null }, cells.map((text) => h("td", { text })))))));
+  }
+  const tableDetails = (headers, rows) =>
+    h("details", null, h("summary", { text: "표로 보기" }), table(headers, rows));
+
+  // ---- 막대 차트 -----------------------------------------------------------
+  function niceStep(span, target) {
+    const raw = span / target;
+    const power = Math.pow(10, Math.floor(Math.log10(raw)));
+    const unit = [1, 2, 5, 10].find((u) => u * power >= raw);
+    return unit * power;
+  }
+
+  /**
+   * 세로 막대 차트. 0을 기준선으로 위아래로 자란다.
+   * config: { items: [{label, value, cls, tipValue, tipLabel}], min, max, step, tickFormat,
+   *           ref: {value}, showLabel(label), ariaLabel, height }
+   */
+  function columnChart(config) {
+    const host = h("div", { class: "chart", tabindex: "0", role: "group", "aria-label": config.ariaLabel });
+    const tooltip = h("div", { class: "tooltip", role: "status", hidden: true });
+    let geometry = null;
+    let bars = [];
+    let active = -1;
+
+    function setActive(index) {
+      active = index;
+      host.classList.toggle("has-active", index >= 0);
+      bars.forEach((bar, i) => bar.classList.toggle("active", i === index));
+      if (index < 0 || !geometry) {
+        tooltip.hidden = true;
+        return;
+      }
+      const item = config.items[index];
+      mount(tooltip, h("strong", { text: item.tipValue }), h("span", { text: item.tipLabel }));
+      tooltip.hidden = false;
+      const center = geometry.left + geometry.band * (index + 0.5);
+      const width = tooltip.offsetWidth;
+      const x = Math.max(0, Math.min(geometry.width - width, center - width / 2));
+      const top = Math.min(geometry.y(Math.max(item.value, 0)), geometry.y(0)) - tooltip.offsetHeight - 8;
+      tooltip.style.left = `${x}px`;
+      tooltip.style.top = `${Math.max(0, top)}px`;
+    }
+
+    function draw() {
+      const width = host.clientWidth;
+      if (!width) return;
+      const height = config.height || 220;
+      const margin = { left: 40, right: 8, top: 18, bottom: 22 };
+      const plotW = width - margin.left - margin.right;
+      const plotH = height - margin.top - margin.bottom;
+      const y = (v) => margin.top + ((config.max - v) / (config.max - config.min)) * plotH;
+      const band = plotW / config.items.length;
+      const barW = Math.max(2, Math.min(24, band - 2)); // 막대 사이 2px 간격
+      const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
+
+      for (let v = config.min; v <= config.max + 1e-9; v += config.step) {
+        const isZero = Math.abs(v) < 1e-9;
+        root.append(
+          svg("line", { class: isZero ? "baseline" : "gridline", x1: margin.left, x2: width - margin.right, y1: y(v), y2: y(v) }),
+          svg("text", { x: margin.left - 6, y: y(v) + 4, "text-anchor": "end" }, config.tickFormat(isZero ? 0 : v)));
+      }
+
+      const zeroY = y(0);
+      bars = config.items.map((item, i) => {
+        const x = margin.left + band * i + (band - barW) / 2;
+        const endY = y(item.value);
+        const size = Math.abs(endY - zeroY);
+        const r = Math.min(4, barW / 2, size);
+        const dir = item.value >= 0 ? 1 : -1; // 값 쪽 끝만 둥글게, 기준선 쪽은 직각
+        const d = `M${x},${zeroY} V${endY + dir * r} Q${x},${endY} ${x + r},${endY} H${x + barW - r} `
+          + `Q${x + barW},${endY} ${x + barW},${endY + dir * r} V${zeroY} Z`;
+        const path = svg("path", { class: `bar ${item.cls || ""}`, d });
+        root.append(path);
+        if (config.showLabel(item.label)) {
+          root.append(svg("text", { x: x + barW / 2, y: height - 6, "text-anchor": "middle" }, item.label));
+        }
+        return path;
+      });
+
+      if (config.ref) {
+        const refY = y(config.ref.value);
+        root.append(svg("line", { class: "ref", x1: margin.left, x2: width - margin.right, y1: refY, y2: refY }));
+      }
+
+      geometry = { left: margin.left, band, width, y };
+      mount(host, root, tooltip);
+      setActive(active);
+    }
+
+    function indexAt(event) {
+      const x = event.clientX - host.getBoundingClientRect().left - geometry.left;
+      return Math.max(0, Math.min(config.items.length - 1, Math.floor(x / geometry.band)));
+    }
+    host.addEventListener("pointermove", (event) => geometry && setActive(indexAt(event)));
+    host.addEventListener("pointerdown", (event) => geometry && setActive(indexAt(event)));
+    host.addEventListener("pointerleave", () => setActive(-1));
+    host.addEventListener("blur", () => setActive(-1));
+    host.addEventListener("keydown", (event) => {
+      const lastIndex = config.items.length - 1;
+      const moves = { ArrowRight: active + 1, ArrowLeft: active < 0 ? lastIndex : active - 1, Home: 0, End: lastIndex };
+      if (event.key === "Escape") setActive(-1);
+      else if (event.key in moves) {
+        event.preventDefault();
+        setActive(Math.max(0, Math.min(lastIndex, moves[event.key])));
+      }
+    });
+    new ResizeObserver(draw).observe(host);
+    return host;
+  }
+
+  // ---- 머리말, 최근 추첨 ----------------------------------------------------
+  function renderHeader() {
+    $("#data-note").textContent = `${last.round}회(${last.date})까지의 당첨 결과 ${nf.format(draws.length)}회차 기준`;
+
+    const prize = last.firstWinners > 0
+      ? `1등 ${nf.format(last.firstWinners)}명, 1인당 ${formatWon(last.amounts[0])}`
+      : "1등 당첨자 없음";
+    mount($("#latest"), h("div", { class: "latest-head" },
+        h("strong", { text: `${last.round}회 당첨번호` }),
+        h("span", { class: "muted small", text: `${formatDate(parseDate(last.date))} 추첨` })),
+      ballRow(last.numbers, last.bonus),
+      h("p", { class: "latest-prize", text: prize }));
+
+    // 다음 추첨일이 하루 넘게 지났는데 데이터가 그대로면 갱신이 필요하다는 뜻이다.
+    if (Date.now() > nextDrawDate.getTime() + 86400000 * 1.5) {
+      $("#latest").before(h("div", { class: "notice", role: "status",
+        text: `${nextRound}회 추첨일이 지났지만 결과가 아직 반영되지 않았습니다. 데이터를 갱신해 주세요.` }));
+    }
+  }
+
+  // ---- 번호 뽑기 ------------------------------------------------------------
+  const pickState = { strategy: "unpopular", count: 5, tickets: [] };
+
+  function ticketRow(numbers, round, strategyName, onChange) {
+    const crowd = crowdIndex(numbers);
+    const odd = oddCount(numbers);
+    const saved = store.has(round, numbers);
+    return h("div", { class: "ticket" },
+      ballRow(numbers),
+      h("div", { class: "info" },
+        `합 ${sum(numbers)} · 홀${odd} 짝${6 - odd} · 겹침 지수 `, h("strong", { text: crowd.toFixed(2) }),
+        crowd >= 1.3 ? [" ", h("span", { class: "tag warn", text: "⚠ 남들과 겹치기 쉬움" })] : null),
+      h("button", {
+        class: `btn${saved ? " on" : ""}`, type: "button", "aria-pressed": String(saved),
+        onclick() {
+          store.toggle(round, numbers, strategyName);
+          onChange();
+        },
+      }, saved ? "★ 저장됨" : "☆ 저장"));
+  }
+
+  function renderPickResults() {
+    const box = $("#pick-results");
+    if (!pickState.tickets.length) {
+      box.hidden = true;
+      return;
+    }
+    const info = strategyInfo.get(pickState.resultStrategy);
+    const allSaved = pickState.tickets.every((t) => store.has(nextRound, t));
+    box.hidden = false;
+    mount(box, h("div", { class: "list-head" },
+        h("h2", { text: `${info.label} ${pickState.tickets.length}게임` }),
+        h("button", {
+          class: "btn", type: "button", disabled: allSaved,
+          onclick() {
+            for (const t of pickState.tickets) {
+              if (!store.has(nextRound, t)) store.toggle(nextRound, t, pickState.resultStrategy);
+            }
+            renderPickResults();
+            renderSaved();
+          },
+        }, allSaved ? "모두 저장됨" : "모두 저장")),
+      pickState.tickets.map((t) => ticketRow(t, nextRound, pickState.resultStrategy, () => {
+        renderPickResults();
+        renderSaved();
+      })),
+      h("p", { class: "muted small", style: "margin:10px 0 0",
+        text: "겹침 지수는 1.00이 평균입니다. 낮을수록 같은 번호를 고른 사람이 적어, 당첨 시 나눠 갖는 인원이 줄어듭니다. 당첨 확률은 모든 조합이 같습니다." }));
+  }
+
+  function renderPick() {
+    const output = h("output", { text: `${pickState.count}게임` });
+    const setCount = (delta) => {
+      pickState.count = Math.max(1, Math.min(10, pickState.count + delta));
+      output.textContent = `${pickState.count}게임`;
+    };
+
+    const description = h("p", { class: "strategy-desc", text: strategyInfo.get(pickState.strategy).description });
+
+    mount($("#panel-pick"), h("div", { class: "card" },
+        h("h2", { text: `${nextRound}회 번호 뽑기` }),
+        h("p", { class: "sub", text: `${formatDate(nextDrawDate)} 추첨` }),
+        h("fieldset", { class: "strategies" },
+          h("legend", { class: "small muted", text: "전략" }),
+          h("div", { class: "chips" }, DATA.strategies.slice().reverse().map((s) =>
+            h("label", { class: "chip-radio" },
+              h("input", {
+                type: "radio", name: "strategy", value: s.name, checked: s.name === pickState.strategy,
+                onchange() {
+                  pickState.strategy = s.name;
+                  description.textContent = s.description;
+                },
+              }),
+              h("span", null, s.label, s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null)))),
+          description),
+        h("div", { class: "actions" },
+          h("div", { class: "stepper" },
+            h("button", { type: "button", "aria-label": "게임 수 줄이기", onclick: () => setCount(-1) }, "−"),
+            output,
+            h("button", { type: "button", "aria-label": "게임 수 늘리기", onclick: () => setCount(1) }, "+")),
+          h("button", {
+            class: "btn primary", type: "button",
+            onclick() {
+              pickState.tickets = generate(pickState.strategy, pickState.count);
+              pickState.resultStrategy = pickState.strategy;
+              renderPickResults();
+            },
+          }, "번호 뽑기"))),
+      h("div", { class: "card", id: "pick-results", hidden: true, "aria-live": "polite" }));
+  }
+
+  // ---- 내 번호 --------------------------------------------------------------
+  const RANK_LABEL = ["낙첨", "1등", "2등", "3등", "4등", "5등"];
+
+  function savedTicketRow(item, draw) {
+    const strategyLabel = (strategyInfo.get(item.strategy) || {}).label || "";
+    let balls, resultText, isWin = false;
+    if (draw) {
+      const rank = rankOf(item.numbers, draw);
+      const matched = item.numbers.filter((n) => draw.numbers.includes(n)).length;
+      isWin = rank > 0;
+      balls = h("div", { class: "balls" }, item.numbers.map((n) =>
+        ball(n, draw.numbers.includes(n) || (rank === 2 && n === draw.bonus) ? "" : "miss")));
+      resultText = isWin
+        ? `${RANK_LABEL[rank]} · ${formatWon(draw.amounts[rank - 1])}`
+        : `낙첨 (${matched}개 일치)`;
+    } else {
+      balls = ballRow(item.numbers);
+      resultText = "추첨 대기";
+    }
+    return h("div", { class: "ticket" },
+      balls,
+      h("div", { class: "info" },
+        h("span", { class: `result${isWin ? " win" : ""}`, text: resultText }),
+        strategyLabel ? ` · ${strategyLabel}` : ""),
+      h("button", {
+        class: "btn ghost", type: "button", "aria-label": "이 번호 삭제",
+        onclick() {
+          store.toggle(item.round, item.numbers);
+          renderSaved();
+          renderPickResults();
+        },
+      }, "삭제"));
+  }
+
+  function renderSaved() {
+    const panel = $("#panel-saved");
+    if (!store.items.length) {
+      mount(panel, h("div", { class: "card empty" },
+        h("p", { text: "저장한 번호가 없습니다." }),
+        h("p", { class: "small", text: "번호 뽑기에서 ☆ 저장을 누르면 여기에 모이고, 추첨 결과가 반영되면 자동으로 채점됩니다." })));
+      return;
+    }
+    const rounds = [...new Set(store.items.map((x) => x.round))].sort((a, b) => b - a);
+    mount(panel, rounds.map((round) => {
+        const draw = byRound.get(round);
+        const items = store.items.filter((x) => x.round === round);
+        return h("div", { class: "card" },
+          h("div", { class: "list-head" },
+            h("h2", { text: `${round}회` }),
+            h("button", {
+              class: "btn ghost", type: "button",
+              onclick() {
+                if (confirm(`${round}회에 저장한 번호 ${items.length}개를 모두 지울까요?`)) {
+                  store.removeRound(round);
+                  renderSaved();
+                  renderPickResults();
+                }
+              },
+            }, "이 회차 모두 삭제")),
+          draw
+            ? [h("p", { class: "sub", text: `${formatDate(parseDate(draw.date))} 추첨 · 당첨번호` }),
+               h("div", { class: "group-win" }, ballRow(draw.numbers, draw.bonus))]
+            : h("p", { class: "sub", text: round === nextRound ? `${formatDate(nextDrawDate)} 추첨 예정` : "추첨 결과가 아직 반영되지 않았습니다" }),
+          items.map((item) => savedTicketRow(item, draw)));
+      }),
+      h("p", { class: "muted small", text: "저장한 번호는 이 기기의 이 브라우저에만 보관됩니다. 다른 기기와는 공유되지 않습니다." }));
+  }
+
+  // ---- 통계 -----------------------------------------------------------------
+  const RANGES = [
+    { label: "전체", size: 0 },
+    { label: "최근 500회", size: 500 },
+    { label: "최근 100회", size: 100 },
+    { label: "최근 50회", size: 50 },
+  ];
+  let statsRange = 0;
+
+  function renderStats() {
+    const list = statsRange ? draws.slice(-statsRange) : draws;
+    const n = list.length;
+    const counts = frequency(list);
+    const expected = (n * 6) / 45;
+    const maxCount = Math.max(...counts);
+    const step = niceStep(maxCount * 1.1, 4);
+
+    const frequencyChart = columnChart({
+      ariaLabel: "번호별 출현 횟수 막대 차트. 좌우 화살표 키로 번호를 옮겨 값을 볼 수 있습니다.",
+      items: ALL_NUMBERS.map((num) => ({
+        label: String(num),
+        value: counts[num],
+        tipValue: `${counts[num]}회`,
+        tipLabel: `${num}번 · 기대 대비 ${signed(((counts[num] - expected) / expected) * 100)}%`,
+      })),
+      min: 0,
+      max: Math.ceil((maxCount * 1.1) / step) * step,
+      step,
+      tickFormat: (v) => nf.format(v),
+      ref: { value: expected },
+      showLabel: (label) => label === "1" || Number(label) % 5 === 0,
+    });
+
+    const gap = gaps(list);
+    const longest = ALL_NUMBERS.slice().sort((a, b) => gap[b] - gap[a]).slice(0, 7);
+
+    const oddDist = new Array(7).fill(0);
+    for (const d of list) oddDist[oddCount(d.numbers)]++;
+    const meterMax = Math.max(...oddDist.map((c) => c / n), ...[0, 1, 2, 3, 4, 5, 6].map(oddTheory)) * 1.1;
+
+    const sums = list.map((d) => sum(d.numbers)).sort((a, b) => a - b);
+    const withRun = list.filter((d) => longestRun(d.numbers) >= 2).length;
+
+    const chi = chiSquare(list);
+    const verdict = chi.p >= 0.05
+      ? "번호별 출현 횟수의 차이는 무작위 추첨에서 흔히 나오는 수준입니다. 많이 나온 번호가 앞으로도 더 잘 나온다는 근거는 데이터에 없습니다."
+      : "편차가 우연치고는 다소 큽니다. 다만 범위를 바꿔 가며 보면 이런 값도 우연히 나올 수 있으니, 전략 검증 탭의 결과와 함께 판단하세요.";
+
+    mount($("#panel-stats"), h("div", { class: "filters", role: "group", "aria-label": "분석 범위" },
+        h("span", { class: "label", text: "범위" }),
+        RANGES.map((range) => h("button", {
+          class: "chip", type: "button", "aria-pressed": String(range.size === statsRange),
+          onclick() {
+            statsRange = range.size;
+            renderStats();
+          },
+        }, range.label))),
+
+      h("div", { class: "card" },
+        h("h2", { text: "번호별 출현 횟수" }),
+        h("p", { class: "sub", text: `${list[0].round}회 ~ ${list[n - 1].round}회, ${nf.format(n)}회차` }),
+        h("div", { class: "legend" },
+          h("span", null, h("i", { class: "mark-dash" }), `무작위일 때의 기대 횟수 ${expected.toFixed(1)}회`)),
+        frequencyChart,
+        tableDetails(["번호", "출현 횟수", "기대 대비"],
+          ALL_NUMBERS.map((num) => [`${num}번`, `${counts[num]}회`, `${signed(((counts[num] - expected) / expected) * 100)}%`])),
+        h("div", { class: "verdict" },
+          h("strong", { text: "무작위와 얼마나 다른가 " }),
+          h("span", { class: "muted", text: `(카이제곱 ${chi.stat.toFixed(1)}, p = ${chi.p.toFixed(3)})` }),
+          h("p", { style: "margin:4px 0 0", text: verdict }))),
+
+      h("div", { class: "card" },
+        h("h2", { text: "오래 안 나온 번호" }),
+        h("p", { class: "sub", text: "마지막으로 나온 뒤 지난 회차 수. 오래 안 나왔다고 곧 나올 확률이 높아지지는 않습니다." }),
+        h("div", { class: "tiles" }, longest.map((num) =>
+          h("div", { class: "tile", style: "display:flex;align-items:center;gap:10px" },
+            ball(num, "small"),
+            h("span", { class: "small", text: gap[num] >= n ? `${n}회 이상` : `${gap[num]}회 전` }))))),
+
+      h("div", { class: "card" },
+        h("h2", { text: "홀짝 구성" }),
+        h("p", { class: "sub", text: "당첨번호 6개 중 홀수 개수별 비율" }),
+        h("div", { class: "legend" },
+          h("span", null, h("i", { style: "background:var(--series)" }), "실제 비율"),
+          h("span", null, h("i", { class: "mark-line" }), "무작위일 때의 이론값")),
+        h("div", { class: "meters" }, oddDist.map((count, k) => {
+          const share = count / n;
+          return h("div", { class: "meter", title: `실제 ${(share * 100).toFixed(1)}%, 이론 ${(oddTheory(k) * 100).toFixed(1)}%` },
+            h("span", { text: `홀 ${k} : 짝 ${6 - k}` }),
+            h("span", { class: "track" },
+              h("span", { class: "fill", style: `width:${(share / meterMax) * 100}%` }),
+              h("span", { class: "theory", style: `left:${(oddTheory(k) / meterMax) * 100}%` })),
+            h("span", { class: "value", text: `${(share * 100).toFixed(1)}%` }));
+        })),
+        tableDetails(["홀수 개수", "회차 수", "실제", "이론"],
+          oddDist.map((count, k) => [`${k}개`, `${count}회`, `${((count / n) * 100).toFixed(1)}%`, `${(oddTheory(k) * 100).toFixed(1)}%`]))),
+
+      h("div", { class: "card" },
+        h("h2", { text: "번호 합계와 연속번호" }),
+        h("p", { class: "sub", text: "당첨번호 6개를 더한 값" }),
+        h("div", { class: "tiles" },
+          h("div", { class: "tile" }, h("div", { class: "k", text: "평균" }), h("div", { class: "v", text: (sum(sums) / n).toFixed(1) })),
+          h("div", { class: "tile" }, h("div", { class: "k", text: "중앙값" }), h("div", { class: "v", text: percentile(sums, 0.5).toFixed(0) })),
+          h("div", { class: "tile" }, h("div", { class: "k", text: "가운데 80% 구간" }),
+            h("div", { class: "v", text: `${percentile(sums, 0.1).toFixed(0)}–${percentile(sums, 0.9).toFixed(0)}` })),
+          h("div", { class: "tile" }, h("div", { class: "k", text: "연속번호 포함 회차" }),
+            h("div", { class: "v", text: `${((withRun / n) * 100).toFixed(1)}%` })))));
+  }
+
+  // ---- 전략 검증 --------------------------------------------------------------
+  function renderVerify() {
+    const percent = ALL_NUMBERS.map((num) => (Math.exp(beta[num]) - 1) * 100);
+    const maxAbs = Math.max(...percent.map(Math.abs));
+    const step = niceStep(maxAbs * 1.1, 2);
+    const limit = Math.ceil((maxAbs * 1.05) / step) * step;
+    const ranked = ALL_NUMBERS.slice().sort((a, b) => beta[b] - beta[a]);
+
+    const popularityChart = columnChart({
+      ariaLabel: "번호별 인기도 막대 차트. 좌우 화살표 키로 번호를 옮겨 값을 볼 수 있습니다.",
+      items: ALL_NUMBERS.map((num, i) => ({
+        label: String(num),
+        value: percent[i],
+        cls: percent[i] >= 0 ? "pos" : "neg",
+        tipValue: `${signed(percent[i])}%`,
+        tipLabel: `${num}번 · ${percent[i] >= 0 ? "남들이 많이 고름" : "남들이 덜 고름"}`,
+      })),
+      min: -limit,
+      max: limit,
+      step,
+      tickFormat: (v) => (v === 0 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v)}%`),
+      showLabel: (label) => label === "1" || Number(label) % 5 === 0,
+      height: 240,
+    });
+
+    const validation = DATA.popularity.validation;
+    const bt = DATA.backtest;
+    const btHeaders = ["전략", "평균 일치", "z", "5등", "4등", "3등", "2등", "1등", "환수율"];
+    const btRows = [[
+      "무작위 이론값", bt.theoreticalMean.toFixed(3), "–",
+      bt.expectedRanks[4].toFixed(0), bt.expectedRanks[3].toFixed(1), bt.expectedRanks[2].toFixed(2),
+      bt.expectedRanks[1].toFixed(3), bt.expectedRanks[0].toFixed(4), "–",
+    ]].concat(bt.results.map((r) => [
+      (strategyInfo.get(r.name) || { label: r.name }).label, r.meanMatches.toFixed(3), signed(r.z, 2),
+      r.ranks[4], r.ranks[3], r.ranks[2], r.ranks[1], r.ranks[0], `${(r.returnRate * 100).toFixed(1)}%`,
+    ]));
+
+    mount($("#panel-verify"), h("div", { class: "card" },
+        h("h2", { text: "남들이 많이 고르는 번호" }),
+        h("p", { class: "sub", text: `최근 ${DATA.popularity.roundsUsed}회차의 3등 당첨자 수로 추정. 그 번호가 당첨번호에 들어갔을 때 당첨자가 평균보다 얼마나 많았는지를 뜻합니다.` }),
+        h("div", { class: "legend" },
+          h("span", null, h("i", { style: "background:var(--diverge-pos)" }), "평균보다 많이 고름"),
+          h("span", null, h("i", { style: "background:var(--diverge-neg)" }), "평균보다 덜 고름")),
+        popularityChart,
+        h("h3", { text: "많이 고르는 번호" }),
+        h("div", { class: "balls" }, ranked.slice(0, 7).map((num) => ball(num, "small"))),
+        h("h3", { text: "덜 고르는 번호" }),
+        h("div", { class: "balls" }, ranked.slice(-7).reverse().map((num) => ball(num, "small"))),
+        tableDetails(["번호", "평균 대비 당첨자 수"], ALL_NUMBERS.map((num, i) => [`${num}번`, `${signed(percent[i])}%`]))),
+
+      validation ? h("div", { class: "card" },
+        h("h2", { text: "이 추정은 실제로 맞았나" }),
+        h("p", { class: "sub", text: `${validation.fromRound}회 ~ ${validation.toRound}회의 매 회차를 그 이전 데이터만으로 예측한 뒤, 실제 당첨자 수와 비교했습니다.` }),
+        table(["당첨번호의 예측 인기도", "회차 수", "3등 당첨자", "1등 당첨자", "1등 1인당 당첨금"],
+          validation.groups.map((g) => [
+            g.label, `${g.rounds}회`, `기대의 ${g.thirdRatio.toFixed(2)}배`, `기대의 ${g.firstRatio.toFixed(2)}배`,
+            g.firstPrize ? formatWon(g.firstPrize) : "–",
+          ])),
+        h("div", { class: "verdict" },
+          h("strong", { text: `예측과 실제의 상관계수 ${validation.correlation.toFixed(2)}` }),
+          h("p", { style: "margin:4px 0 0", text: "비인기 번호가 당첨번호였던 회차일수록 당첨자가 적고 1인당 당첨금이 컸습니다. 당첨 확률은 어느 구간이든 같고, 달라지는 것은 당첨됐을 때 받는 금액입니다." }))) : null,
+
+      h("div", { class: "card" },
+        h("h2", { text: "전략별 과거 성적" }),
+        h("p", { class: "sub", text: `${bt.fromRound}회 ~ ${bt.toRound}회(${nf.format(bt.rounds)}회차) 동안 매 회차 ${bt.ticketsPerRound}게임씩, 전략마다 ${nf.format(bt.games)}게임을 샀다고 가정했습니다.` }),
+        table(btHeaders, btRows, (i) => (i === 0 ? "theory" : null)),
+        h("div", { class: "verdict" },
+          h("strong", { text: "어떤 전략도 번호를 더 잘 맞히지 못했습니다" }),
+          h("p", { style: "margin:4px 0 0", text: "평균 일치는 조합 하나가 맞힌 번호 개수의 평균으로, 무작위면 0.800입니다. z가 −2에서 +2 사이면 우연히 나올 수 있는 차이입니다." }),
+          h("p", { style: "margin:4px 0 0", text: "로또 전체 환수율은 약 50%지만 그중 30%p가량이 1~3등에 몰려 있어, 이 정도 게임 수에서는 4·5등 몫인 18% 안팎만 잡히는 것이 정상입니다." }))));
+  }
+
+  // ---- 탭 -------------------------------------------------------------------
+  function setupTabs() {
+    const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
+    const select = (tab) => {
+      for (const t of tabs) {
+        const selected = t === tab;
+        t.setAttribute("aria-selected", String(selected));
+        t.tabIndex = selected ? 0 : -1;
+        $(`#${t.getAttribute("aria-controls")}`).hidden = !selected;
+      }
+    };
+    tabs.forEach((tab, i) => {
+      tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (event) => {
+        const delta = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (!delta) return;
+        const next = tabs[(i + delta + tabs.length) % tabs.length];
+        select(next);
+        next.focus();
+      });
+    });
+    select(tabs[0]);
+  }
+
+  renderHeader();
+  renderPick();
+  renderSaved();
+  renderStats();
+  renderVerify();
+  setupTabs();
+})();

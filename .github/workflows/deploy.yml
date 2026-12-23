@@ -1,0 +1,69 @@
+# 웹앱을 GitHub Pages에 배포한다.
+# - main에 푸시될 때: web/ 폴더를 그대로 배포
+# - 매주 추첨 후: 새 회차를 받아 데이터를 갱신하고 커밋한 뒤 배포
+# - Actions 탭에서 수동 실행: 위와 같은 갱신 + 배포
+name: 웹앱 갱신과 배포
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 추첨은 토요일 20:35(한국 시간). 결과가 올라온 뒤인 토요일 21:30과,
+    # 그때 실패했을 경우를 대비해 일요일 09:00에 한 번 더 실행한다. (cron은 UTC 기준)
+    - cron: "30 12 * * 6"
+    - cron: "0 0 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: 당첨 결과 갱신
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: 새 회차 받기
+        run: python -m lotto update
+      - name: 바뀐 데이터 커밋
+        run: |
+          if git diff --quiet -- data web/data.js; then
+            echo "새 회차가 없습니다."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data web/data.js
+          git commit -m "당첨 결과 갱신: $(tail -n 1 data/draws.csv | cut -d, -f1)회"
+          git push
+
+  deploy:
+    name: Pages 배포
+    needs: update
+    # 푸시로 실행되면 update를 건너뛰므로, 건너뛴 경우에도 배포는 진행한다.
+    if: ${{ !cancelled() && (needs.update.result == 'success' || needs.update.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main  # update 작업이 방금 올린 커밋까지 포함
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v5
