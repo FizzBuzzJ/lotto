@@ -761,12 +761,14 @@
    * 번호를 제외하거나 지정하면 '그 예측이 맞을 때'의 확률은 올라가지만, 예측이 틀리면 1등이 불가능해져서
    * 둘을 합친 확률은 그대로다. 이 사실이 숫자로 보이게 두 경우를 나눠서 보여 준다.
    */
-  function oddsPanel(space, fixed, count) {
+  function oddsPanel(space, fixed, count, open) {
     const games = Math.min(count, space.total);
-    const rows = (pairs, extraClass) => h("dl", { class: `odds-rows${extraClass ? " " + extraClass : ""}` },
-      pairs.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })]));
+    const stats = (pairs, extraClass) => h("dl", { class: `odds-stats${extraClass ? " " + extraClass : ""}` },
+      pairs.map(([k, v]) => h("div", null, h("dt", { text: k }), h("dd", { text: v }))));
     const restricted = space.total < TOTAL_COMBOS;
+    const whole = `1 / ${nf.format(TOTAL_COMBOS)}`;
     let split = null;
+    let basis = null; // 펼쳤을 때 보이는 계산 근거
     if (!space.total) {
       split = h("p", { class: "warn-text", text: "이 조건을 모두 지키는 조합이 없습니다. 조건을 줄여 주세요." });
     } else if (restricted) {
@@ -778,26 +780,28 @@
         space.balanced ? "균형 조합의 조건에 맞음" : "",
       ].filter(Boolean).join(", ");
       split = [
-        h("p", { text: `지금 조건은 "${bet}"에 거는 것과 같습니다. 만들 수 있는 조합은 ${nf.format(space.total)}가지로 줄어듭니다.` }),
-        rows([
-          ["예측이 맞을 확률", percentText(hit)],
-          ["└ 그때 1게임 1등 확률", `1 / ${nf.format(space.total)}`],
-          ["예측이 빗나갈 확률", percentText(1 - hit)],
-          ["└ 그때 1게임 1등 확률", "0"],
+        stats([
+          ["조건이 맞을 확률", percentText(hit)],
+          ["맞으면 1게임 1등", `1 / ${nf.format(space.total)}`],
         ], "split"),
-        h("p", { text: `두 경우를 합치면 ${percentText(hit)} × 1/${nf.format(space.total)} = 1/${nf.format(TOTAL_COMBOS)}으로, 조건을 걸기 전과 같습니다.` }),
+        h("p", { text: `빗나가면(${percentText(1 - hit)}) 1등이 불가능해서, 합치면 1/${nf.format(TOTAL_COMBOS)} 그대로입니다.` }),
+      ];
+      basis = [
+        h("p", { text: `지금 조건은 "${bet}"에 거는 것과 같습니다. 만들 수 있는 조합은 ${nf.format(space.total)}가지로 줄어듭니다.` }),
+        h("p", { text: `${percentText(hit)} × 1/${nf.format(space.total)} + ${percentText(1 - hit)} × 0 = 1/${nf.format(TOTAL_COMBOS)}` }),
       ];
     }
     return [
       h("div", { class: "odds-head" },
         h("strong", { text: "당첨 확률" }),
         h("span", { class: "muted small", text: "어떤 번호를 고르든 같습니다" })),
-      rows([
-        ["1게임 1등 확률", oneIn(1 / TOTAL_COMBOS)],
-        games > 1 ? [`${games}게임 1등 확률`, oneIn(games / TOTAL_COMBOS)] : null,
+      stats([
+        ["1게임 1등", whole],
+        games > 1 ? [`${games}게임 1등`, oneIn(games / TOTAL_COMBOS)] : null,
       ].filter(Boolean)),
       split,
-      h("details", null, h("summary", { text: "등수별 확률" }),
+      h("details", { open: Boolean(open) }, h("summary", { text: basis ? "계산 근거와 등수별 확률" : "등수별 확률" }),
+        basis,
         table(["등수", "맞힌 번호", "1게임 확률"], RANK_ODDS.map(([rank, need, ways]) => [rank, need, oneIn(ways / TOTAL_COMBOS)])
           .concat([["5등 이상", "3개 이상", oneIn(sum(RANK_ODDS.map((r) => r[2])) / TOTAL_COMBOS)]])),
         h("p", { class: "muted", text: "번호를 제외하거나 지정해도 이 확률은 달라지지 않습니다." })),
@@ -807,11 +811,19 @@
   function renderPick() {
     // 화면에 낼 전략. 웹앱이 만드는 법을 아는 것만 낸다.
     const known = DATA.strategies.filter((s) => strategyParts[s.name]);
-    const pickChoices = known.filter((s) => s.group === "pick").reverse(); // 추천 전략이 앞에 오도록
+    // 추천 전략이 앞에 오도록 뒤집는다. 무작위는 '뽑는 방식을 고르지 않은 상태'라서 칩을 따로 두지 않는다.
+    const pickChoices = known.filter((s) => s.group === "pick" && s.name !== "random").reverse();
     const excludeChoices = known.filter((s) => s.group === "exclude");
     const runChoices = known.filter((s) => s.group === "run");
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
+    // 칩에 쓰는 짧은 이름. 묶음 제목이 "제외"를 말해 주므로 범위나 자릿수만 적는다.
+    const chipLabel = (s) => {
+      const { range, run } = s.params || {};
+      if (range) return `${range[0]}~${range[1]}`;
+      if (run) return `${run}자리`;
+      return s.name === "exclude_last" ? "전회차 번호" : s.label;
+    };
     const output = h("output");
     const odds = h("div", { class: "odds" });
     const fixedSummary = h("span");
@@ -836,16 +848,17 @@
       for (const [name, box] of boxes) box.checked = chosen.includes(name);
       grid.refresh();
       output.textContent = `${pickState.count}게임`;
-      description.textContent = chosen.length === 1
-        ? strategyInfo.get(chosen[0]).description
-        : `${strategyLabel(strategyKey(chosen))} — 고른 조건을 모두 함께 적용합니다.`;
+      // 뽑는 방식을 하나만(또는 안) 골랐을 때만 그 설명을 보여 준다.
+      description.hidden = pickState.picks.length !== 1;
+      description.textContent = description.hidden ? "" : strategyInfo.get(pickState.picks[0]).description;
       fixedSummary.textContent = fixed.length ? fixed.join(", ") : "없음";
       fixedNote.textContent = space.overridden.length
         ? `${space.overridden.join(", ")}번은 제외 조건에 걸리지만, 지정한 번호라서 조합에 들어갑니다.`
         : "";
       clearFixed.disabled = !fixed.length;
       drawButton.disabled = !space.total;
-      mount(odds, oddsPanel(space, fixed, pickState.count));
+      const details = odds.querySelector("details");
+      mount(odds, oddsPanel(space, fixed, pickState.count, details && details.open)); // 펼쳐 둔 상태는 유지
     }
 
     function toggle(strategy, checked) {
@@ -855,8 +868,6 @@
         pickState.excludes = checked ? pickState.excludes.concat(name) : without(pickState.excludes);
       } else if (strategy.group === "run") {
         pickState.runs = checked ? [name] : []; // 짧은 쪽이 긴 쪽을 포함하므로 하나만 고른다.
-      } else if (name === "random") {
-        pickState.picks = ["random"]; // 무작위는 '뽑는 방식 없음'이라 다른 방식과 함께 고를 수 없다.
       } else {
         pickState.picks = checked ? without(pickState.picks).filter((x) => x !== "random").concat(name) : without(pickState.picks);
       }
@@ -878,12 +889,12 @@
       renderPickResults();
     }
 
-    const chips = (choices) => h("div", { class: "chips" }, choices.map((s) => {
-      const box = h("input", { type: "checkbox", name: "strategy", value: s.name,
+    const chips = (choices, extraClass) => h("div", { class: `chips${extraClass ? " " + extraClass : ""}` }, choices.map((s) => {
+      const box = h("input", { type: "checkbox", name: "strategy", value: s.name, "aria-label": s.label,
         onchange: () => toggle(s, box.checked) });
       boxes.set(s.name, box);
-      return h("label", { class: "chip-radio" }, box,
-        h("span", null, s.label, s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null));
+      return h("label", { class: "chip-radio", title: s.description }, box,
+        h("span", null, chipLabel(s), s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null));
     }));
     const setCount = (delta) => {
       pickState.count = Math.max(1, Math.min(10, pickState.count + delta));
@@ -891,18 +902,19 @@
     };
 
     mount($("#panel-pick"), h("div", { class: "card" },
-        h("h2", { text: `${nextRound}회 번호 뽑기` }),
-        h("p", { class: "sub", text: `${formatDate(nextDrawDate)} 추첨` }),
+        h("div", { class: "card-head" },
+          h("h2", { text: `${nextRound}회 번호 뽑기` }),
+          h("span", { class: "small muted", text: `${formatDate(nextDrawDate)} 추첨` })),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "뽑는 방식 (여러 개를 함께 고를 수 있습니다)" }),
-          chips(pickChoices)),
+          h("legend", { class: "small muted", text: "뽑는 방식 (여러 개 가능, 안 고르면 무작위)" }),
+          chips(pickChoices),
+          description),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "번호 제외" }),
+          h("legend", { class: "small muted", text: "번호 제외 (여러 개 가능)" }),
           chips(excludeChoices)),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "연속 번호 제외 (하나만 고릅니다)" }),
-          chips(runChoices),
-          description),
+          h("legend", { class: "small muted", text: "연속 번호 제외 (몇 자리 이상부터, 하나만)" }),
+          chips(runChoices, "even")),
         h("details", { class: "fixed-box" },
           h("summary", null, "번호 지정: ", fixedSummary),
           h("p", { class: "small muted", text: "고른 번호는 모든 게임에 들어가고, 나머지 자리만 위 조건대로 뽑습니다. 5개까지 지정할 수 있습니다." }),
