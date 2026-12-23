@@ -337,30 +337,87 @@
    * names의 전략을 모두 함께 적용해 서로 다른 조합을 최대 count개 만든다.
    * 조건이 좁아 만들 수 있는 조합이 모자라면 count보다 적게 돌려준다.
    */
-  function generate(names, count, fixed = []) {
+  function generate(names, count, fixed = [], spread = false) {
     const { parts, weights, numbers, need, raw, total } = pickSpace(names, fixed);
     if (!total) return [];
-    const uniform = numbers.every((n) => weights[n] === weights[numbers[0]]);
-    const collect = (target) => {
-      target = Math.min(target, total);
+    /** pool에서 뽑아 조건(과 fits)에 맞는 서로 다른 조합을 want개까지 모은다. */
+    const candidates = (pool, want, tries, fits) => {
+      if (pool.length < need) return [];
+      const limit = Math.round(comb(pool.length, need)); // 거르기 전에 만들 수 있는 조합 수
+      const uniform = pool.every((n) => weights[n] === weights[pool[0]]);
       const seen = new Set();
-      const tickets = [];
-      // 뽑은 뒤 조건에 안 맞으면 버리는 방식이라, 맞는 조합이 드물수록 시도 횟수를 늘리되 한도를 둔다.
-      let tries = Math.min(300000, 5000 + Math.ceil((target * 20 * raw) / total));
-      for (; tries > 0 && tickets.length < target && seen.size < raw; tries--) {
-        const rest = uniform ? sample(numbers, need) : weightedPick(weights, numbers, need);
+      const found = [];
+      for (; tries > 0 && found.length < want && seen.size < limit; tries--) {
+        const rest = uniform ? sample(pool, need) : weightedPick(weights, pool, need);
         const ticket = fixed.concat(rest).sort((a, b) => a - b);
         const key = keyOf(ticket);
         if (seen.has(key)) continue;
         seen.add(key);
-        if (parts.every((part) => !part.accept || part.accept(ticket))) tickets.push(ticket);
+        if ((!fits || fits(ticket)) && parts.every((part) => !part.accept || part.accept(ticket))) found.push(ticket);
       }
-      return tickets;
+      return found;
     };
     const selector = parts.find((part) => part.select);
+    if (spread) return spreadTickets(count, need, fixed.length, numbers, candidates, selector);
+    // 뽑은 뒤 조건에 안 맞으면 버리는 방식이라, 맞는 조합이 드물수록 시도 횟수를 늘리되 한도를 둔다.
+    const collect = (target) => candidates(numbers, Math.min(target, total),
+      Math.min(300000, 5000 + Math.ceil((Math.min(target, total) * 20 * raw) / total)));
     if (!selector) return collect(count);
     const pool = collect(selector.poolSize(count, selector.params));
     return selector.select(pool, Math.min(count, pool.length), selector.params);
+  }
+
+  const overlapOf = (a, b) => a.filter((n) => b.includes(n)).length;
+  const SPREAD_TRIES = 3000; // 겹침을 줄여 뽑을 때, 게임 하나의 후보를 찾는 시도 횟수 한도
+
+  /**
+   * 게임끼리 번호가 되도록 겹치지 않게 한 게임씩 차례로 뽑는다. (strategies.py의 _spread)
+   * 먼저 앞 게임들이 쓰지 않은 번호만으로 뽑아 보고, 번호가 모자라거나 조건에 맞는 조합이 없으면
+   * 앞 게임 하나와 겹쳐도 되는 번호 수를 1개, 2개, ... 로 늘린다. (지정한 번호는 겹침으로 세지 않는다)
+   */
+  function spreadTickets(count, need, fixedCount, numbers, candidates, selector) {
+    const want = selector ? selector.poolSize(1, selector.params) : 1;
+    const tickets = [];
+    for (let game = 0; game < count; game++) {
+      let found = [];
+      for (let allowed = 0; allowed < need && !found.length; allowed++) {
+        found = allowed === 0
+          ? candidates(numbers.filter((n) => !tickets.some((t) => t.includes(n))), want, SPREAD_TRIES)
+          : candidates(numbers, want, SPREAD_TRIES, (ticket) => tickets.every((t) => overlapOf(ticket, t) - fixedCount <= allowed));
+      }
+      if (!found.length) break;
+      tickets.push(selector ? selector.select(found, 1, selector.params)[0] : found[0]);
+    }
+    return tickets;
+  }
+
+  /** 게임끼리 가장 많이 겹치는 번호 수. (지정한 번호는 세지 않는다) */
+  function maxOverlap(tickets, fixedCount) {
+    let most = 0;
+    tickets.forEach((a, i) => tickets.slice(i + 1).forEach((b) => { most = Math.max(most, overlapOf(a, b) - fixedCount); }));
+    return most;
+  }
+
+  /**
+   * tickets 중 한 게임이라도 5등 이상(3개 이상 일치)에 당첨될 확률. (strategies.py의 any_prize_chance)
+   * 1번부터 45번까지 차례로 '당첨번호에 들어간다/안 들어간다'를 정해 가면서, 어느 게임도 3개를
+   * 맞히지 못한 경우의 수를 (당첨번호 개수, 게임별 맞힌 개수)별로 쌓는다. 게임별 맞힌 개수는 3진수로 묶는다.
+   */
+  function anyPrizeChance(tickets) {
+    const place = tickets.map((_, i) => 3 ** i);
+    const layers = Array.from({ length: 7 }, () => new Map());
+    layers[0].set(0, 1);
+    for (const n of ALL_NUMBERS) {
+      const holders = place.filter((_, i) => tickets[i].includes(n));
+      const step = sum(holders);
+      for (let drawn = 5; drawn >= 0; drawn--) {
+        for (const [state, ways] of layers[drawn]) {
+          if (holders.some((p) => Math.floor(state / p) % 3 === 2)) continue; // n까지 맞으면 3개 일치가 된다
+          layers[drawn + 1].set(state + step, (layers[drawn + 1].get(state + step) || 0) + ways);
+        }
+      }
+    }
+    return 1 - sum([...layers[6].values()]) / Math.round(comb(45, 6));
   }
 
   // 조합에 쓴 전략들은 이름을 '+'로 이어 하나의 값으로 다룬다. (예: "exclude_past+unpopular")
@@ -691,7 +748,8 @@
     runs: [], // 연속 번호 제외 전략 (하나만)
     fixed: new Set(), // 모든 게임에 넣을 번호
     count: 5,
-    tickets: [], resultStrategy: "", resultFixed: [], note: "",
+    spread: false, // 게임끼리 번호가 되도록 겹치지 않게 뽑는다
+    tickets: [], resultStrategy: "", resultFixed: [], resultSpread: false, note: "",
   };
 
   function ticketRow(numbers, round, strategyName, onChange) {
@@ -718,9 +776,21 @@
     renderWheelResults();
   }
 
+  /** 뽑은 게임들이 서로 얼마나 겹치는지와, 그중 한 게임이라도 당첨될 확률 */
+  function spreadSummary(tickets, fixed, spread) {
+    const shared = maxOverlap(tickets, fixed.length);
+    const apart = fixed.length ? "지정한 번호 말고는 겹치는 번호가 없습니다" : "게임끼리 겹치는 번호가 없습니다";
+    const overlap = !shared ? apart
+      : spread ? `남은 번호로는 조건을 맞출 수 없어 게임끼리 최대 ${shared}개 겹칩니다`
+      : `게임끼리 최대 ${shared}개 겹칩니다`;
+    return h("p", { class: "spread-summary" },
+      `${overlap}. 이 ${tickets.length}게임 중 한 게임이라도 5등 이상일 확률은 `,
+      h("strong", { text: percentText(anyPrizeChance(tickets)) }), "입니다.");
+  }
+
   function renderPickResults() {
     const box = $("#pick-results");
-    const { tickets, resultStrategy, resultFixed, note } = pickState;
+    const { tickets, resultStrategy, resultFixed, resultSpread, note } = pickState;
     box.hidden = !tickets.length && !note;
     if (box.hidden) return;
     if (!tickets.length) {
@@ -746,6 +816,7 @@
       resultFixed.length ? h("p", { class: "sub", text: `지정한 번호 ${resultFixed.join(", ")} 포함` }) : null,
       note ? h("p", { class: "notice", text: note }) : null,
       tickets.map((t) => ticketRow(t, nextRound, resultStrategy, onChange)),
+      tickets.length > 1 ? spreadSummary(tickets, resultFixed, resultSpread) : null,
       h("p", { class: "muted small", style: "margin:10px 0 0",
         text: "겹침 지수는 1.00이 평균입니다. 낮을수록 같은 번호를 고른 사람이 적어, 당첨 시 나눠 갖는 인원이 줄어듭니다. 당첨 확률은 모든 조합이 같습니다." }));
   }
@@ -845,6 +916,8 @@
         update();
       } }, "지정 해제");
     const drawButton = h("button", { class: "btn primary", type: "button", onclick: draw }, "번호 뽑기");
+    const spreadBox = h("input", { type: "checkbox", onchange() { pickState.spread = spreadBox.checked; } });
+    spreadBox.checked = pickState.spread;
 
     const names = () => pickState.picks.concat(pickState.excludes, pickState.runs);
     const fixedNumbers = () => [...pickState.fixed].sort((a, b) => a - b);
@@ -887,10 +960,10 @@
     function draw() {
       const chosen = names();
       const fixed = fixedNumbers();
-      const tickets = generate(chosen, pickState.count, fixed);
+      const tickets = generate(chosen, pickState.count, fixed, pickState.spread);
       const possible = pickSpace(chosen, fixed).total;
       Object.assign(pickState, {
-        tickets, resultStrategy: strategyKey(chosen), resultFixed: fixed,
+        tickets, resultStrategy: strategyKey(chosen), resultFixed: fixed, resultSpread: pickState.spread,
         note: !tickets.length ? "조건에 맞는 조합이 없습니다. 조건을 줄여 주세요."
           : tickets.length >= pickState.count ? ""
           : possible <= tickets.length ? `조건에 맞는 조합이 ${tickets.length}개뿐입니다.`
@@ -932,6 +1005,10 @@
           fixedNote,
           h("div", { class: "actions", style: "margin-top:10px" }, clearFixed)),
         odds,
+        h("div", { class: "chips spread-option" },
+          h("label", { class: "chip-radio",
+            title: "여러 게임을 뽑을 때 서로 다른 번호를 쓰게 합니다. 1등 확률은 같고, 한 게임이라도 당첨될 확률이 조금 오릅니다." },
+            spreadBox, h("span", null, "게임끼리 번호 안 겹치게"))),
         h("div", { class: "actions" },
           h("div", { class: "stepper" },
             h("button", { type: "button", "aria-label": "게임 수 줄이기", onclick: () => setCount(-1) }, "−"),

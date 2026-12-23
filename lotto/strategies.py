@@ -90,16 +90,20 @@ class Strategy:
         return pool[:count]
 
     def generate(self, history: Sequence[Draw], count: int, rng: random.Random,
-                 fixed: Sequence[int] = ()) -> list[Ticket]:
+                 fixed: Sequence[int] = (), spread: bool = False) -> list[Ticket]:
         """조합을 최대 count개 만든다. fixed의 번호는 모든 조합에 들어간다.
 
+        spread가 참이면 게임끼리 번호가 되도록 겹치지 않게 만든다.
         조건이 좁아 만들 수 있는 조합이 모자라면 count보다 적게 돌려준다.
         """
-        return _generate([self], history, count, rng, fixed)
+        return _generate([self], history, count, rng, fixed, spread)
+
+
+SPREAD_TRIES = 3000  # 겹침을 줄여 뽑을 때, 게임 하나의 후보를 찾는 시도 횟수 한도
 
 
 def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rng: random.Random,
-              fixed: Sequence[int] = ()) -> list[Ticket]:
+              fixed: Sequence[int] = (), spread: bool = False) -> list[Ticket]:
     """parts의 규칙을 모두 함께 적용해 서로 다른 조합을 최대 count개 만든다.
 
     fixed의 번호는 모든 조합에 넣고(제외 조건보다 우선), 나머지 자리만 규칙대로 뽑는다.
@@ -115,29 +119,89 @@ def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rn
     pool = [n for n in _ALL_NUMBERS if weights[n] > 0 and n not in fixed]
     if need < 0 or len(pool) < need:
         return []
-    total = math.comb(len(pool), need)  # 거르기 전에 만들 수 있는 조합 수
 
-    def collect(target: int) -> list[Ticket]:
-        target = min(target, total)
-        tickets: list[Ticket] = []
+    def candidates(numbers: Sequence[int], want: int, tries: int, fits=None) -> list[Ticket]:
+        """numbers에서 뽑아 조건(과 fits)에 맞는 서로 다른 조합을 want개까지 모은다."""
+        if len(numbers) < need:
+            return []
+        limit = math.comb(len(numbers), need)  # 거르기 전에 만들 수 있는 조합 수
+        found: list[Ticket] = []
         seen: set[Ticket] = set()
-        # 조건이 좁으면 맞는 조합이 target보다 적을 수 있으므로, 시도 횟수에 한도를 둔다.
-        for _ in range(5000 + target * 50):
-            if len(tickets) >= target or len(seen) >= total:
+        # 조건이 좁으면 맞는 조합이 want보다 적을 수 있으므로, 시도 횟수에 한도를 둔다.
+        for _ in range(tries):
+            if len(found) >= want or len(seen) >= limit:
                 break
-            ticket = tuple(sorted(fixed + _weighted_pick(pool, weights, need, rng)))
+            ticket = tuple(sorted(fixed + _weighted_pick(numbers, weights, need, rng)))
             if ticket in seen:
                 continue
             seen.add(ticket)
-            if all(part.accept(ticket) for part in parts):
-                tickets.append(ticket)
-        return tickets
+            if (fits is None or fits(ticket)) and all(part.accept(ticket) for part in parts):
+                found.append(ticket)
+        return found
+
+    def collect(target: int) -> list[Ticket]:
+        target = min(target, math.comb(len(pool), need))
+        return candidates(pool, target, 5000 + target * 50)
 
     selector = next((part for part in parts if part.selects), None)
+    if spread:
+        return _spread(count, need, len(fixed), pool, candidates, selector, rng)
     if selector is None:
         return collect(count)
-    candidates = collect(selector.pool_size(count))
-    return selector.select(candidates, min(count, len(candidates)), rng)
+    found = collect(selector.pool_size(count))
+    return selector.select(found, min(count, len(found)), rng)
+
+
+def _spread(count: int, need: int, fixed_count: int, pool: Sequence[int], candidates,
+            selector: Optional[Strategy], rng: random.Random) -> list[Ticket]:
+    """게임끼리 번호가 되도록 겹치지 않게 한 게임씩 차례로 뽑는다.
+
+    먼저 앞 게임들이 쓰지 않은 번호만으로 뽑아 보고, 번호가 모자라거나 조건에 맞는 조합이 없으면
+    앞 게임 하나와 겹쳐도 되는 번호 수를 1개, 2개, ... 로 늘린다. (지정한 번호는 겹침으로 세지 않는다)
+    """
+    want = selector.pool_size(1) if selector else 1
+    tickets: list[Ticket] = []
+    for _ in range(count):
+        found: list[Ticket] = []
+        for allowed in range(need):
+            if allowed == 0:
+                used = {n for t in tickets for n in t}
+                found = candidates([n for n in pool if n not in used], want, SPREAD_TRIES)
+            else:
+                def fits(ticket: Ticket, allowed: int = allowed) -> bool:
+                    return all(len(set(ticket) & set(t)) - fixed_count <= allowed for t in tickets)
+                found = candidates(pool, want, SPREAD_TRIES, fits)
+            if found:
+                break
+        if not found:
+            break
+        tickets.append(selector.select(found, 1, rng)[0] if selector else found[0])
+    return tickets
+
+
+def max_overlap(tickets: Sequence[Ticket], fixed: Sequence[int] = ()) -> int:
+    """게임끼리 가장 많이 겹치는 번호 수. (지정한 번호는 세지 않는다)"""
+    return max((len(set(a) & set(b)) - len(set(fixed))
+                for i, a in enumerate(tickets) for b in tickets[i + 1:]), default=0)
+
+
+def any_prize_chance(tickets: Sequence[Ticket]) -> float:
+    """tickets 중 한 게임이라도 5등 이상(3개 이상 일치)에 당첨될 확률.
+
+    1번부터 45번까지 차례로 '당첨번호에 들어간다/안 들어간다'를 정해 가면서, 어느 게임도 3개를
+    맞히지 못한 경우의 수를 (당첨번호 개수, 게임별 맞힌 개수)별로 쌓는다.
+    """
+    layers: list[dict[tuple[int, ...], int]] = [{} for _ in range(7)]
+    layers[0][(0,) * len(tickets)] = 1
+    for n in _ALL_NUMBERS:
+        holders = [i for i, t in enumerate(tickets) if n in t]
+        for drawn in range(5, -1, -1):
+            for state, ways in layers[drawn].items():
+                if any(state[i] == 2 for i in holders):  # n까지 맞으면 3개 일치가 된다
+                    continue
+                moved = tuple(m + 1 if i in holders else m for i, m in enumerate(state))
+                layers[drawn + 1][moved] = layers[drawn + 1].get(moved, 0) + ways
+    return 1 - sum(layers[6].values()) / math.comb(45, 6)
 
 
 class RandomStrategy(Strategy):
@@ -316,8 +380,8 @@ class CombinedStrategy(Strategy):
 
         self.group = "combined"
 
-    def generate(self, history, count, rng, fixed=()):
-        return _generate(self.parts, history, count, rng, fixed)
+    def generate(self, history, count, rng, fixed=(), spread=False):
+        return _generate(self.parts, history, count, rng, fixed, spread)
 
 
 def make_strategies() -> dict[str, Strategy]:

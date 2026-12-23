@@ -9,7 +9,7 @@ import unicodedata
 from typing import Optional, Sequence
 
 from . import backtest, data, export, popularity, stats
-from .strategies import Strategy, UnpopularStrategy, make_strategies, resolve
+from .strategies import Strategy, UnpopularStrategy, any_prize_chance, make_strategies, max_overlap, resolve
 
 
 # ---- 출력 도우미 ------------------------------------------------------------
@@ -131,7 +131,7 @@ def cmd_pick(args: argparse.Namespace) -> None:
     for strategy in chosen:
         print()
         print(f"[{strategy.name}] {strategy.label}: {strategy.description}")
-        tickets = strategy.generate(draws, args.count, rng, fixed)
+        tickets = strategy.generate(draws, args.count, rng, fixed, args.spread)
         if not tickets:
             print("  조건에 맞는 조합이 없습니다. 조건을 줄여 보세요.")
         elif len(tickets) < args.count:
@@ -140,6 +140,10 @@ def cmd_pick(args: argparse.Namespace) -> None:
             odd = stats.odd_count(ticket)
             crowd = math.exp(scorer.score(ticket))
             print(f"  {i:2d})  {_format_ticket(ticket)}    합 {sum(ticket):3d} · 홀{odd} 짝{6 - odd} · 겹침 지수 {crowd:.2f}")
+        if len(tickets) > 1:
+            shared = max_overlap(tickets, fixed)
+            overlap = "게임끼리 겹치는 번호 없음" if not shared else f"게임끼리 최대 {shared}개 겹침"
+            print(f"  {overlap} · 한 게임이라도 5등 이상일 확률 {any_prize_chance(tickets) * 100:.2f}%")
     print()
     print("겹침 지수: 1.00이 평균. 낮을수록 같은 번호를 고른 사람이 적어, 당첨 시 나눠 갖는 인원이 줄어듭니다.")
     print("어떤 전략이든 1등 확률은 1/8,145,060으로 같습니다.")
@@ -218,6 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "all이면 전부. 기본 unpopular")
     p.add_argument("-n", "--count", type=int, default=5, help="만들 게임 수 (기본 5)")
     p.add_argument("--fix", type=int, nargs="+", metavar="번호", help="모든 조합에 넣을 번호 (5개까지)")
+    p.add_argument("--spread", action="store_true",
+                   help="게임끼리 번호가 되도록 겹치지 않게 뽑기 (1등 확률은 같고, 한 게임이라도 당첨될 확률이 조금 오름)")
     p.add_argument("--seed", type=int, help="같은 값을 주면 같은 번호가 나옴")
     p.set_defaults(func=cmd_pick)
 
