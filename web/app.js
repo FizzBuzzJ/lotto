@@ -921,7 +921,16 @@
     // 역대 당첨번호가 홀수 몇 개였는지 (인덱스 = 홀수 개수). 홀짝 칩 아래에 실제 비율로 보여 준다.
     const oddHistory = new Array(7).fill(0);
     for (const d of draws) oddHistory[oddCount(d.numbers)]++;
-    const oddShare = (s) => `${((oddHistory[s.params.odd] / draws.length) * 100).toFixed(1)}%`;
+    // 역대 당첨번호 중 연속한 번호가 그 자릿수 이상 들어 있던 회차 수 (인덱스 = 자릿수)
+    const runHistory = new Array(7).fill(0);
+    for (const t of pastTickets) for (let run = longestRun(t); run >= 1; run--) runHistory[run]++;
+    /** 칩 바로 아래에 같은 칸 배치로 붙이는 줄: 역대 회차 중 그 칩에 해당하는 회차의 비율 */
+    const historyNotes = (choices, extraClass, countOf) => h("div", { class: `chips ${extraClass} chip-notes` }, choices.map((s) => {
+      const count = countOf(s);
+      const share = count / draws.length;
+      return h("small", { title: `역대 ${nf.format(draws.length)}회 중 ${nf.format(count)}회`,
+        text: !count ? "0%" : share < 0.001 ? percentText(share) : `${(share * 100).toFixed(1)}%` });
+    }));
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
     // 좁은 화면에서는 숨기는 글자 (칩과 설명이 한 줄에 들어가게)
@@ -1031,13 +1040,14 @@
           h("legend", { class: "small muted", text: "번호 제외 (여러 개 가능)" }),
           chips(excludeChoices, "one-row")),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "연속 번호 제외 (몇 자리 이상부터, 하나만)" }),
-          chips(runChoices, "even")),
+          h("legend", { class: "small muted" }, "연속 ", wideOnly("번호 "), "제외 (", wideOnly("몇 자리 이상부터, 하나만 · "),
+            "아래", wideOnly(" 숫자"), "는 역대에 그 이상 나온 비율)"),
+          chips(runChoices, "even"),
+          historyNotes(runChoices, "even", (s) => runHistory[s.params.run])),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "홀짝 비율 (홀:짝, 하나만 · 아래 숫자는 역대 비율)" }),
           chips(parityChoices, "even seven"),
-          h("div", { class: "chips even seven chip-notes" }, parityChoices.map((s) => h("small", {
-            title: `역대 ${nf.format(draws.length)}회 중 ${nf.format(oddHistory[s.params.odd])}회`, text: oddShare(s) })))),
+          historyNotes(parityChoices, "even seven", (s) => oddHistory[s.params.odd])),
         // 번호 지정(접어 둠)과 겹침 옵션은 한 줄에 둔다. 번호 지정을 펼치면 옵션은 그 아래로 내려간다.
         h("div", { class: "fixed-row" },
           h("details", { class: "fixed-box" },
