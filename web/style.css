@@ -125,6 +125,9 @@ p { margin: 0 0 8px; }
   margin-top: 12px; padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+/* 넓은 화면에서는 늘 펼쳐 두므로 접는 줄을 숨긴다. 좁은 화면 규칙은 아래 @media에 있다. */
+.draw-box { margin: 0; }
+.draw-box > summary { display: none; }
 .draw-step { display: flex; gap: 6px; flex: 1 1 280px; min-width: 0; }
 .draw-step select { flex: 1; }
 .draw-search { display: flex; gap: 6px; flex: 1 1 170px; min-width: 0; }
@@ -360,7 +363,9 @@ details .table-wrap { max-height: 280px; overflow-y: auto; margin-top: 8px; }
   .card { padding: 12px 14px; }
   .card-head, .latest-head { margin-bottom: 8px; }
   .latest-row { margin-top: 8px; justify-content: space-between; column-gap: 10px; }
-  .draw-nav { margin-top: 9px; padding-top: 9px; gap: 6px; }
+  .draw-box { margin-top: 8px; }
+  .draw-box > summary { display: list-item; }
+  .draw-nav { margin-top: 8px; padding-top: 0; border-top: 0; gap: 6px; }
   .draw-nav .field { padding-top: 5px; padding-bottom: 5px; }
   .draw-nav .btn { padding-top: 6px; padding-bottom: 6px; }
   .tabs { margin: 10px 0; }

@@ -742,12 +742,10 @@
       latest.disabled = draw === last;
     }
 
-    mount($("#latest"),
-      h("div", { class: "latest-head" }, title, date),
-      balls,
-      // 당첨금 한 줄과 접어 둔 표를 한 줄에 둔다. 표를 펼치면 아래 줄을 다 쓴다.
-      h("div", { class: "latest-row" }, prize,
-        h("details", null, h("summary", { text: "등수별 당첨금" }), prizeTable)),
+    // 회차 조회 칸. 좁은 화면에서는 접어 두고, 넓은 화면에서는 늘 펼쳐 둔다(접는 줄은 CSS가 숨긴다).
+    const narrow = window.matchMedia("(max-width: 420px)");
+    const drawBox = h("details", { class: "draw-box", open: !narrow.matches },
+      h("summary", { text: "다른 회차 조회" }),
       h("div", { class: "draw-nav" },
         h("div", { class: "draw-step" }, prev, select, next),
         latest,
@@ -758,6 +756,18 @@
           } },
           input, h("button", { class: "btn", type: "submit" }, "조회"))),
       error);
+    // 화면이 넓어지면(가로로 돌리는 등) 접는 줄이 사라지므로 펼쳐 둔다.
+    narrow.addEventListener("change", (event) => {
+      if (!event.matches) drawBox.open = true;
+    });
+
+    mount($("#latest"),
+      h("div", { class: "latest-head" }, title, date),
+      balls,
+      // 당첨금 한 줄과 접어 둔 표를 한 줄에 둔다. 표를 펼치면 아래 줄을 다 쓴다.
+      h("div", { class: "latest-row" }, prize,
+        h("details", null, h("summary", { text: "등수별 당첨금" }), prizeTable)),
+      drawBox);
     show(last.round);
   }
 
