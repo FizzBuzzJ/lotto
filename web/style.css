@@ -206,6 +206,36 @@ button { font: inherit; }
 .sync .text { flex: 1 1 220px; min-width: 0; font-size: 13.5px; }
 .sync .text strong { display: block; font-size: 14.5px; overflow-wrap: anywhere; }
 .sync .error { flex-basis: 100%; margin: 0; }
+
+/* ---- 번호 직접 입력 ---- */
+details.manual { margin-top: 0; }
+.manual > summary { font-size: 15px; font-weight: 700; color: var(--text); }
+.manual[open] > summary { margin-bottom: 4px; }
+.manual-round { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 14px; font-size: 14px; }
+.manual-round label { font-weight: 600; }
+.manual-round input { width: 96px; }
+.warn-text { color: var(--warn-ink); }
+.num-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; max-width: 350px; }
+.num {
+  aspect-ratio: 1; padding: 0; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.num:hover { background: var(--surface-2); }
+.num.on { border-color: transparent; font-weight: 700; }
+.num.on.g0 { background: var(--ball-1); color: var(--ball-1-ink); }
+.num.on.g1 { background: var(--ball-2); color: var(--ball-2-ink); }
+.num.on.g2 { background: var(--ball-3); color: var(--ball-3-ink); }
+.num.on.g3 { background: var(--ball-4); color: var(--ball-4-ink); }
+.num.on.g4 { background: var(--ball-5); color: var(--ball-5-ink); }
+.num:disabled { opacity: 0.35; cursor: default; }
+.num:disabled:hover { background: var(--surface); }
+.manual-summary { margin: 14px 0 12px; min-height: 64px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.manual-summary p { margin: 0; }
+.manual-message { margin: 10px 0 0; color: var(--good-ink); }
+.manual-message:empty { display: none; }
+.manual-message.warn-text { color: var(--warn-ink); }
+
 .list-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
 .group-win { margin: 6px 0 4px; }
 

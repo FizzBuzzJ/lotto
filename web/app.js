@@ -645,8 +645,114 @@
   // ---- 내 번호 --------------------------------------------------------------
   const RANK_LABEL = ["낙첨", "1등", "2등", "3등", "4등", "5등"];
 
+  const MANUAL = "manual"; // 직접 입력한 번호의 strategy 값
+
+  /**
+   * 번호 직접 입력 카드. 용지처럼 45개 번호 중 6개를 눌러 고른다.
+   * 고르던 번호가 목록을 다시 그릴 때 사라지지 않도록, 저장 목록과 따로 한 번만 만든다.
+   */
+  function renderManual() {
+    const week = 7 * 86400000;
+    // 데이터 갱신이 늦어진 동안 산 번호도 넣을 수 있게, 오늘 살 수 있는 회차까지 받는다.
+    const maxRound = nextRound + Math.max(0, Math.ceil((Date.now() - nextDrawDate.getTime() - 86400000) / week));
+    const firstRound = draws[0].round;
+    const picked = new Set();
+
+    const roundInput = h("input", { class: "field", id: "manual-round", type: "number", inputmode: "numeric",
+      min: firstRound, max: maxRound, value: nextRound, oninput: update });
+    const roundNote = h("span", { class: "small" });
+    const buttons = ALL_NUMBERS.map((n) => h("button", {
+      class: `num g${Math.min(4, Math.floor((n - 1) / 10))}`, type: "button", "aria-pressed": "false", text: n,
+      onclick() {
+        if (picked.has(n)) picked.delete(n);
+        else if (picked.size < 6) picked.add(n);
+        message.textContent = "";
+        update();
+      },
+    }));
+    const summary = h("div", { class: "manual-summary" });
+    const message = h("p", { class: "manual-message small", role: "status" });
+    const saveButton = h("button", { class: "btn primary", type: "button", onclick: save }, "저장");
+    const clearButton = h("button", { class: "btn", type: "button",
+      onclick() {
+        picked.clear();
+        message.textContent = "";
+        update();
+      } }, "지우기");
+
+    /** 입력한 회차. 받을 수 없는 값이면 null */
+    function readRound() {
+      const text = roundInput.value.trim();
+      const round = /^\d+$/.test(text) ? Number(text) : NaN;
+      return round >= firstRound && round <= maxRound ? round : null;
+    }
+
+    function update() {
+      const round = readRound();
+      const draw = byRound.get(round);
+      roundNote.className = `small ${round ? "muted" : "warn-text"}`;
+      if (!round) roundNote.textContent = `${firstRound}회부터 ${maxRound}회까지 입력할 수 있습니다.`;
+      else if (draw) {
+        const drawn = parseDate(draw.date);
+        roundNote.textContent = `${drawn.getFullYear()}년 ${formatDate(drawn)} 추첨 · 저장하면 바로 채점됩니다`;
+      } else {
+        roundNote.textContent = `${formatDate(new Date(nextDrawDate.getTime() + (round - nextRound) * week))} 추첨 예정`;
+      }
+
+      const full = picked.size === 6;
+      for (const button of buttons) {
+        const on = picked.has(Number(button.textContent));
+        button.classList.toggle("on", on);
+        button.setAttribute("aria-pressed", String(on));
+        button.disabled = full && !on;
+      }
+
+      const numbers = [...picked].sort((a, b) => a - b);
+      if (!numbers.length) {
+        mount(summary, h("p", { class: "muted small", text: "번호 6개를 골라 주세요." }));
+      } else {
+        const odd = oddCount(numbers);
+        mount(summary, ballRow(numbers),
+          h("p", { class: "muted small", text: full
+            ? `합 ${sum(numbers)} · 홀${odd} 짝${6 - odd} · 겹침 지수 ${crowdIndex(numbers).toFixed(2)}`
+            : `${numbers.length}개 선택 · ${6 - numbers.length}개 더 골라 주세요.` }));
+      }
+      clearButton.disabled = !numbers.length;
+      saveButton.disabled = !full || !round;
+    }
+
+    function save() {
+      const round = readRound();
+      const numbers = [...picked].sort((a, b) => a - b);
+      if (!round || numbers.length !== 6) return;
+      const duplicate = store.has(round, numbers);
+      message.classList.toggle("warn-text", duplicate);
+      if (duplicate) {
+        message.textContent = `${round}회에 이미 저장한 번호입니다.`;
+        return;
+      }
+      store.toggle(round, numbers, MANUAL);
+      picked.clear();
+      message.textContent = `${round}회에 저장했습니다. 계속 입력할 수 있습니다.`;
+      update();
+      renderSaved();
+      renderPickResults();
+    }
+
+    mount($("#manual-box"), h("details", { class: "card manual" },
+      h("summary", { text: "번호 직접 입력" }),
+      h("p", { class: "sub", text: "구매한 번호를 넣어 두면 추첨 결과가 반영될 때 자동으로 채점됩니다." }),
+      h("div", { class: "manual-round" },
+        h("label", { for: "manual-round", text: "회차" }), roundInput, roundNote),
+      h("div", { class: "num-grid", role: "group", "aria-label": "번호 선택" }, buttons),
+      summary,
+      h("div", { class: "actions" }, clearButton, saveButton),
+      message));
+    update();
+  }
+
   function savedTicketRow(item, draw) {
-    const strategyLabel = (strategyInfo.get(item.strategy) || {}).label || "";
+    const strategyLabel = item.strategy === MANUAL ? "직접 입력" : (strategyInfo.get(item.strategy) || {}).label || "";
     let balls, resultText, isWin = false;
     if (draw) {
       const rank = rankOf(item.numbers, draw);
@@ -681,7 +787,7 @@
     if (!store.items.length) {
       mount(panel, h("div", { class: "card empty" },
         h("p", { text: "저장한 번호가 없습니다." }),
-        h("p", { class: "small", text: "번호 뽑기에서 ☆ 저장을 누르면 여기에 모이고, 추첨 결과가 반영되면 자동으로 채점됩니다." })));
+        h("p", { class: "small", text: "번호 뽑기에서 ☆ 저장을 누르거나 위에서 직접 입력하면 여기에 모이고, 추첨 결과가 반영되면 자동으로 채점됩니다." })));
       return;
     }
     const rounds = [...new Set(store.items.map((x) => x.round))].sort((a, b) => b - a);
@@ -921,6 +1027,7 @@
 
   renderHeader();
   renderPick();
+  renderManual();
   renderSaved();
   renderStats();
   renderVerify();
