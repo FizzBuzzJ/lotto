@@ -237,7 +237,6 @@
     random: {},
     hot: { weights: (params) => frequency(draws.slice(-params.window)).map((c) => c + 1) },
     cold: { weights: (params) => gaps(draws).map((g) => Math.min(g, params.cap) + 1) },
-    exclude_last: { weights: () => [0].concat(ALL_NUMBERS.map((n) => (last.numbers.includes(n) ? 0 : 1))) },
     exclude_past: { accept: (t) => !pastKeys.has(keyOf(t)), past: true },
     balanced: { accept: acceptBalanced, maxRun: 2, balanced: true },
     unpopular: {
@@ -364,7 +363,7 @@
     return selector.select(pool, Math.min(count, pool.length), selector.params);
   }
 
-  // 조합에 쓴 전략들은 이름을 '+'로 이어 하나의 값으로 다룬다. (예: "exclude_last+unpopular")
+  // 조합에 쓴 전략들은 이름을 '+'로 이어 하나의 값으로 다룬다. (예: "exclude_past+unpopular")
   const strategyKey = (names) => DATA.strategies.map((s) => s.name).filter((name) => names.includes(name)).join("+");
   const strategyLabel = (key) => (key || "").split("+")
     .map((name) => (strategyInfo.get(name) || {}).label).filter(Boolean).join(" + ");
@@ -833,7 +832,7 @@
       const { range, run } = s.params || {};
       if (range) return `${range[0]}~${range[1]}`;
       if (run) return `${run}자리`;
-      return { exclude_last: "전회차 번호", exclude_past: "역대 당첨번호" }[s.name] || s.label;
+      return s.name === "exclude_past" ? "역대 당첨번호" : s.label;
     };
     const output = h("output");
     const odds = h("div", { class: "odds" });

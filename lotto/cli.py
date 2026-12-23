@@ -214,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("pick", help="번호 생성")
     p.add_argument("-s", "--strategy", metavar="전략", default="unpopular",
                    type=lambda text: text if text == "all" else _strategy_arg(text),
-                   help=f"전략: {names}. '+'로 이으면 함께 적용 (예: unpopular+exclude_last). "
+                   help=f"전략: {names}. '+'로 이으면 함께 적용 (예: unpopular+exclude_past). "
                         "all이면 전부. 기본 unpopular")
     p.add_argument("-n", "--count", type=int, default=5, help="만들 게임 수 (기본 5)")
     p.add_argument("--fix", type=int, nargs="+", metavar="번호", help="모든 조합에 넣을 번호 (5개까지)")

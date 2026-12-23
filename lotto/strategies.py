@@ -176,20 +176,6 @@ class ColdStrategy(Strategy):
         return [min(g, self.cap) + 1.0 for g in stats.gaps(history)]
 
 
-class ExcludeLastStrategy(Strategy):
-    name = "exclude_last"
-    label = "전회차 번호 제외"
-    description = "바로 전 회차 당첨번호 6개를 빼고 뽑음"
-    group = "exclude"
-
-    def weights(self, history):
-        weights = [1.0] * 46
-        if history:
-            for n in history[-1].numbers:
-                weights[n] = 0.0
-        return weights
-
-
 class ExcludePastStrategy(Strategy):
     """역대 1등 당첨번호와 여섯 개가 모두 같은 조합을 뺀다. (보너스 번호는 따지지 않는다)"""
 
@@ -320,7 +306,7 @@ class UnpopularStrategy(Strategy):
 
 
 class CombinedStrategy(Strategy):
-    """여러 전략을 함께 적용한다. 이름은 '+'로 잇는다. (예: unpopular+exclude_last)"""
+    """여러 전략을 함께 적용한다. 이름은 '+'로 잇는다. (예: unpopular+exclude_past)"""
 
     def __init__(self, parts: Sequence[Strategy]):
         self.parts = list(parts)
@@ -337,14 +323,14 @@ class CombinedStrategy(Strategy):
 def make_strategies() -> dict[str, Strategy]:
     """전략 이름 -> 새 전략 객체. 전략을 추가하면 여기에 등록한다."""
     items = [RandomStrategy(), HotStrategy(), ColdStrategy(), BalancedStrategy(), UnpopularStrategy(),
-             ExcludeLastStrategy(), ExcludePastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
+             ExcludePastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
              ExcludeRangeStrategy(20, 29), ExcludeRangeStrategy(30, 39), ExcludeRangeStrategy(40, 45),
              *(ExcludeRunStrategy(length) for length in range(2, 7))]
     return {s.name: s for s in items}
 
 
 def resolve(spec: str) -> Strategy:
-    """'unpopular' 또는 'unpopular+exclude_last' 같은 표기를 전략 객체로 바꾼다. 모르는 이름이면 ValueError."""
+    """'unpopular' 또는 'unpopular+exclude_past' 같은 표기를 전략 객체로 바꾼다. 모르는 이름이면 ValueError."""
     available = make_strategies()
     names = [name.strip() for name in spec.split("+")]
     unknown = [name for name in names if name not in available]

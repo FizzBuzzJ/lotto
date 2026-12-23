@@ -15,7 +15,7 @@ Python 3.10 이상이면 추가 설치 없이 동작합니다.
 python -m lotto update        # 최신 당첨 결과 받기 + 웹앱 데이터 갱신 (매주 추첨 후 실행)
 python -m lotto pick          # 번호 5게임 생성 (기본 전략: unpopular)
 python -m lotto pick -s all -n 3   # 모든 전략으로 3게임씩
-python -m lotto pick -s unpopular+exclude_last   # 여러 전략을 함께 적용
+python -m lotto pick -s unpopular+exclude_past   # 여러 전략을 함께 적용
 python -m lotto pick --fix 7 21        # 7, 21은 모든 조합에 넣고 나머지만 뽑기
 python -m lotto stats         # 출현 빈도, 홀짝·합계 분포, 균등성 검정
 python -m lotto popularity    # 사람들이 많이 고르는 번호 추정과 검증
@@ -58,7 +58,6 @@ python -m lotto backtest      # 전략별 과거 성적을 무작위와 비교
 | `random` | 완전 무작위. 비교 기준 |
 | `hot` | 최근 50회차에 많이 나온 번호에 가중치 |
 | `cold` | 오래 안 나온 번호에 가중치 |
-| `exclude_last` | 바로 전 회차 당첨번호 6개를 빼고 뽑음 |
 | `exclude_past` | 역대 1등 당첨번호와 똑같은 조합을 빼고 뽑음 |
 | `exclude_1_9`, `exclude_10_19`, `exclude_20_29`, `exclude_30_39`, `exclude_40_45` | 그 번호대를 빼고 뽑음 |
 | `exclude_run_2` ~ `exclude_run_6` | 연속한 번호가 그 개수 이상 들어 있는 조합을 빼고 뽑음 (`exclude_run_5`면 1, 20, 21, 22, 23, 24도 제외) |
@@ -73,7 +72,7 @@ python -m lotto backtest      # 전략별 과거 성적을 무작위와 비교
 
 `exclude_past`가 빼는 조합은 지금까지 나온 회차 수만큼(1,255개)이고, 다음 회차가 그중 하나일 확률은 1,255/8,145,060(약 6,490분의 1)입니다. 0은 아니며, 다른 아무 조합 1,255개를 골라 빼는 것과 같습니다.
 
-`exclude_last`를 포함해 어떤 전략과 조합도 당첨 확률을 바꾸지 못합니다. 직전 회차 번호가 다음 회차에 하나 이상 다시 나온 비율은 61%로, 무작위일 때의 60%와 같은 수준입니다.
+어떤 전략과 조합도 당첨 확률을 바꾸지 못합니다.
 
 ## 구조
 
