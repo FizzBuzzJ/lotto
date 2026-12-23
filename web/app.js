@@ -140,16 +140,17 @@
     crypto.getRandomValues(buffer);
     return buffer[0] / 4294967296;
   }
-  function sampleSix() {
-    const pool = ALL_NUMBERS.slice();
+  function sampleSix(numbers = ALL_NUMBERS) {
+    const pool = numbers.slice();
     for (let i = 0; i < 6; i++) {
       const j = i + Math.floor(rand() * (pool.length - i));
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
     return pool.slice(0, 6).sort((a, b) => a - b);
   }
-  function weightedPick(weights) {
-    const pool = ALL_NUMBERS.slice();
+  /** 번호별 가중치(인덱스 = 번호)에 비례하는 확률로 6개를 뽑는다. numbers는 가중치가 0보다 큰 번호들 */
+  function weightedPick(weights, numbers) {
+    const pool = numbers.slice();
     const w = pool.map((n) => weights[n]);
     const chosen = [];
     for (let k = 0; k < 6; k++) {
@@ -209,55 +210,73 @@
   const allSums = draws.map((d) => sum(d.numbers)).sort((a, b) => a - b);
   const sumRange = [percentile(allSums, 0.1), percentile(allSums, 0.9)];
 
-  const generators = {
-    random: (count) => unique(count, sampleSix),
-    hot(count, params) {
-      const weights = frequency(draws.slice(-params.window)).map((c) => c + 1);
-      return unique(count, () => weightedPick(weights));
-    },
-    cold(count, params) {
-      const weights = gaps(draws).map((g) => Math.min(g, params.cap) + 1);
-      return unique(count, () => weightedPick(weights));
-    },
-    balanced(count) {
-      const accept = (t) => {
-        const odd = oddCount(t);
-        const total = sum(t);
-        const decades = new Array(5).fill(0);
-        for (const n of t) decades[Math.floor((n - 1) / 10)]++;
-        return odd >= 2 && odd <= 4 && total >= sumRange[0] && total <= sumRange[1]
-          && longestRun(t) <= 2 && Math.max(...decades) <= 3;
-      };
-      return unique(count, () => {
-        for (;;) {
-          const ticket = sampleSix();
-          if (accept(ticket)) return ticket;
-        }
-      });
-    },
-    unpopular(count, params) {
-      // 무작위 후보를 많이 만든 뒤, 겹침 지수가 낮은 쪽에서 서로 덜 겹치는 조합을 고른다.
-      const pool = unique(Math.max(params.candidates, count * 10), sampleSix);
-      pool.sort((a, b) => crowdIndex(a) - crowdIndex(b));
-      const shortlist = shuffle(pool.slice(0, Math.max(count, Math.floor(pool.length * params.keep))));
-      const tickets = [];
-      const leftovers = [];
-      for (const ticket of shortlist) {
-        const overlapsLittle = tickets.every((t) => t.filter((n) => ticket.includes(n)).length <= params.maxOverlap);
-        if (overlapsLittle) {
-          tickets.push(ticket);
-          if (tickets.length === count) return tickets;
-        } else {
-          leftovers.push(ticket);
-        }
+  function acceptBalanced(t) {
+    const odd = oddCount(t);
+    const total = sum(t);
+    const decades = new Array(5).fill(0);
+    for (const n of t) decades[Math.floor((n - 1) / 10)]++;
+    return odd >= 2 && odd <= 4 && total >= sumRange[0] && total <= sumRange[1]
+      && longestRun(t) <= 2 && Math.max(...decades) <= 3;
+  }
+
+  /** 후보 중 겹침 지수가 낮은 쪽에서, 서로 번호가 덜 겹치는 조합을 고른다. */
+  function selectUnpopular(pool, count, params) {
+    pool.sort((a, b) => crowdIndex(a) - crowdIndex(b));
+    const shortlist = shuffle(pool.slice(0, Math.max(count, Math.floor(pool.length * params.keep))));
+    const tickets = [];
+    const leftovers = [];
+    for (const ticket of shortlist) {
+      const overlapsLittle = tickets.every((t) => t.filter((n) => ticket.includes(n)).length <= params.maxOverlap);
+      if (overlapsLittle) {
+        tickets.push(ticket);
+        if (tickets.length === count) return tickets;
+      } else {
+        leftovers.push(ticket);
       }
-      return tickets.concat(leftovers.slice(0, count - tickets.length));
+    }
+    return tickets.concat(leftovers.slice(0, count - tickets.length));
+  }
+
+  // 전략은 세 가지 방식으로 조합에 관여하고, 여러 전략을 함께 적용할 수 있다.
+  //   weights: 번호별로 뽑힐 가중치(인덱스 = 번호). 0이면 그 번호는 뽑히지 않는다.
+  //   accept:  만들어진 조합을 받아들일지 정한다.
+  //   select:  넉넉히 만든 후보 중에서 최종 조합을 고른다. (poolSize개의 후보를 받는다)
+  const strategyParts = {
+    random: {},
+    hot: { weights: (params) => frequency(draws.slice(-params.window)).map((c) => c + 1) },
+    cold: { weights: (params) => gaps(draws).map((g) => Math.min(g, params.cap) + 1) },
+    exclude_last: { weights: () => [0].concat(ALL_NUMBERS.map((n) => (last.numbers.includes(n) ? 0 : 1))) },
+    balanced: { accept: acceptBalanced },
+    unpopular: {
+      poolSize: (count, params) => Math.max(params.candidates, count * 10),
+      select: selectUnpopular,
     },
   };
 
-  function generate(strategyName, count) {
-    return generators[strategyName](count, strategyInfo.get(strategyName).params || {});
+  /** names의 전략을 모두 함께 적용해 서로 다른 조합 count개를 만든다. */
+  function generate(names, count) {
+    const parts = names.map((name) => ({ ...strategyParts[name], params: strategyInfo.get(name).params || {} }));
+    const weights = new Array(46).fill(1);
+    for (const part of parts) {
+      if (part.weights) part.weights(part.params).forEach((w, n) => { weights[n] *= w; });
+    }
+    const numbers = ALL_NUMBERS.filter((n) => weights[n] > 0);
+    const uniform = numbers.every((n) => weights[n] === weights[numbers[0]]);
+    const pickOne = () => {
+      for (;;) {
+        const ticket = uniform ? sampleSix(numbers) : weightedPick(weights, numbers);
+        if (parts.every((part) => !part.accept || part.accept(ticket))) return ticket;
+      }
+    };
+    const selector = parts.find((part) => part.select);
+    if (!selector) return unique(count, pickOne);
+    return selector.select(unique(selector.poolSize(count, selector.params), pickOne), count, selector.params);
   }
+
+  // 조합에 쓴 전략들은 이름을 '+'로 이어 하나의 값으로 다룬다. (예: "exclude_last+unpopular")
+  const strategyKey = (names) => DATA.strategies.map((s) => s.name).filter((name) => names.includes(name)).join("+");
+  const strategyLabel = (key) => (key || "").split("+")
+    .map((name) => (strategyInfo.get(name) || {}).label).filter(Boolean).join(" + ");
 
   /** 당첨 등수(1~5), 낙첨이면 0 */
   function rankOf(numbers, draw) {
@@ -552,7 +571,7 @@
   }
 
   // ---- 번호 뽑기 ------------------------------------------------------------
-  const pickState = { strategy: "unpopular", count: 5, tickets: [] };
+  const pickState = { strategies: ["unpopular"], count: 5, tickets: [] };
 
   function ticketRow(numbers, round, strategyName, onChange) {
     const crowd = crowdIndex(numbers);
@@ -578,11 +597,10 @@
       box.hidden = true;
       return;
     }
-    const info = strategyInfo.get(pickState.resultStrategy);
     const allSaved = pickState.tickets.every((t) => store.has(nextRound, t));
     box.hidden = false;
     mount(box, h("div", { class: "list-head" },
-        h("h2", { text: `${info.label} ${pickState.tickets.length}게임` }),
+        h("h2", { text: `${strategyLabel(pickState.resultStrategy)} ${pickState.tickets.length}게임` }),
         h("button", {
           class: "btn", type: "button", disabled: allSaved,
           onclick() {
@@ -608,23 +626,39 @@
       output.textContent = `${pickState.count}게임`;
     };
 
-    const description = h("p", { class: "strategy-desc", text: strategyInfo.get(pickState.strategy).description });
+    // 화면에 낼 전략. 웹앱이 만드는 법을 아는 것만, 추천 전략이 앞에 오도록 뒤집어서 낸다.
+    const choices = DATA.strategies.filter((s) => strategyParts[s.name]).reverse();
+    const boxes = new Map();
+    const description = h("p", { class: "strategy-desc" });
+
+    /** 고른 전략을 화면에 반영한다. 아무것도 고르지 않은 상태는 '무작위'와 같다. */
+    function showChosen() {
+      if (!pickState.strategies.length) pickState.strategies = ["random"];
+      for (const [name, box] of boxes) box.checked = pickState.strategies.includes(name);
+      description.textContent = pickState.strategies.length === 1
+        ? strategyInfo.get(pickState.strategies[0]).description
+        : `${strategyLabel(strategyKey(pickState.strategies))} — 고른 조건을 모두 함께 적용합니다.`;
+    }
+    function toggleStrategy(name, checked) {
+      // 무작위는 '조건 없음'이라 다른 전략과 함께 고를 수 없다.
+      if (name === "random") pickState.strategies = ["random"];
+      else if (checked) pickState.strategies = pickState.strategies.filter((x) => x !== "random").concat(name);
+      else pickState.strategies = pickState.strategies.filter((x) => x !== name);
+      showChosen();
+    }
 
     mount($("#panel-pick"), h("div", { class: "card" },
         h("h2", { text: `${nextRound}회 번호 뽑기` }),
         h("p", { class: "sub", text: `${formatDate(nextDrawDate)} 추첨` }),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "전략" }),
-          h("div", { class: "chips" }, DATA.strategies.slice().reverse().map((s) =>
-            h("label", { class: "chip-radio" },
-              h("input", {
-                type: "radio", name: "strategy", value: s.name, checked: s.name === pickState.strategy,
-                onchange() {
-                  pickState.strategy = s.name;
-                  description.textContent = s.description;
-                },
-              }),
-              h("span", null, s.label, s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null)))),
+          h("legend", { class: "small muted", text: "전략 (여러 개를 함께 고를 수 있습니다)" }),
+          h("div", { class: "chips" }, choices.map((s) => {
+            const box = h("input", { type: "checkbox", name: "strategy", value: s.name,
+              onchange: () => toggleStrategy(s.name, box.checked) });
+            boxes.set(s.name, box);
+            return h("label", { class: "chip-radio" }, box,
+              h("span", null, s.label, s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null));
+          })),
           description),
         h("div", { class: "actions" },
           h("div", { class: "stepper" },
@@ -634,12 +668,13 @@
           h("button", {
             class: "btn primary", type: "button",
             onclick() {
-              pickState.tickets = generate(pickState.strategy, pickState.count);
-              pickState.resultStrategy = pickState.strategy;
+              pickState.tickets = generate(pickState.strategies, pickState.count);
+              pickState.resultStrategy = strategyKey(pickState.strategies);
               renderPickResults();
             },
           }, "번호 뽑기"))),
       h("div", { class: "card", id: "pick-results", hidden: true, "aria-live": "polite" }));
+    showChosen();
   }
 
   // ---- 내 번호 --------------------------------------------------------------
@@ -752,7 +787,7 @@
   }
 
   function savedTicketRow(item, draw) {
-    const strategyLabel = item.strategy === MANUAL ? "직접 입력" : (strategyInfo.get(item.strategy) || {}).label || "";
+    const source = item.strategy === MANUAL ? "직접 입력" : strategyLabel(item.strategy);
     let balls, resultText, isWin = false;
     if (draw) {
       const rank = rankOf(item.numbers, draw);
@@ -771,7 +806,7 @@
       balls,
       h("div", { class: "info" },
         h("span", { class: `result${isWin ? " win" : ""}`, text: resultText }),
-        strategyLabel ? ` · ${strategyLabel}` : ""),
+        source ? ` · ${source}` : ""),
       h("button", {
         class: "btn ghost", type: "button", "aria-label": "이 번호 삭제",
         onclick() {

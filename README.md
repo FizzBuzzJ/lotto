@@ -15,6 +15,7 @@ Python 3.10 이상이면 추가 설치 없이 동작합니다.
 python -m lotto update        # 최신 당첨 결과 받기 + 웹앱 데이터 갱신 (매주 추첨 후 실행)
 python -m lotto pick          # 번호 5게임 생성 (기본 전략: unpopular)
 python -m lotto pick -s all -n 3   # 모든 전략으로 3게임씩
+python -m lotto pick -s unpopular+exclude_last   # 여러 전략을 함께 적용
 python -m lotto stats         # 출현 빈도, 홀짝·합계 분포, 균등성 검정
 python -m lotto popularity    # 사람들이 많이 고르는 번호 추정과 검증
 python -m lotto backtest      # 전략별 과거 성적을 무작위와 비교
@@ -54,8 +55,13 @@ python -m lotto backtest      # 전략별 과거 성적을 무작위와 비교
 | `random` | 완전 무작위. 비교 기준 |
 | `hot` | 최근 50회차에 많이 나온 번호에 가중치 |
 | `cold` | 오래 안 나온 번호에 가중치 |
+| `exclude_last` | 바로 전 회차 당첨번호 6개를 빼고 뽑음 |
 | `balanced` | 홀짝 2:4~4:2, 합계 가운데 80% 구간, 연속 2개 이하, 한 구간 3개 이하인 조합만 |
 | `unpopular` | 당첨자 수 데이터로 추정한 비인기 번호 위주 + 흔한 패턴(생일 번호만, 연속, 용지상 일직선) 회피 |
+
+전략은 `+`로 이어 함께 적용할 수 있습니다(웹앱에서는 여러 개 선택). 번호 가중치는 서로 곱하고, 걸러내는 조건은 모두 만족해야 하며, `unpopular`는 그렇게 만든 후보 중에서 고릅니다. `random`은 조건이 없다는 뜻이라 다른 전략과 섞어도 달라지는 것이 없습니다.
+
+`exclude_last`를 포함해 어떤 전략과 조합도 당첨 확률을 바꾸지 못합니다. 직전 회차 번호가 다음 회차에 하나 이상 다시 나온 비율은 61%로, 무작위일 때의 60%와 같은 수준입니다.
 
 ## 구조
 

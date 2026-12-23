@@ -9,7 +9,7 @@ import unicodedata
 from typing import Optional, Sequence
 
 from . import backtest, data, export, popularity, stats
-from .strategies import UnpopularStrategy, make_strategies
+from .strategies import Strategy, UnpopularStrategy, make_strategies, resolve
 
 
 # ---- 출력 도우미 ------------------------------------------------------------
@@ -115,18 +115,16 @@ def cmd_popularity(args: argparse.Namespace) -> None:
 def cmd_pick(args: argparse.Namespace) -> None:
     draws = _load_or_exit()
     rng = random.Random(args.seed)
-    available = make_strategies()
-    names = list(available) if args.strategy == "all" else [args.strategy]
+    chosen = list(make_strategies().values()) if args.strategy == "all" else [args.strategy]
 
     scorer = UnpopularStrategy()
-    scorer._prepare(draws)
+    scorer.prepare(draws)
 
     last = draws[-1]
     print(f"{last.round + 1}회차용 번호  (데이터: {last.round}회 {last.date}까지)")
-    for name in names:
-        strategy = available[name]
+    for strategy in chosen:
         print()
-        print(f"[{name}] {strategy.label}: {strategy.description}")
+        print(f"[{strategy.name}] {strategy.label}: {strategy.description}")
         for i, ticket in enumerate(strategy.generate(draws, args.count, rng), 1):
             odd = stats.odd_count(ticket)
             crowd = math.exp(scorer.score(ticket))
@@ -140,8 +138,7 @@ def cmd_backtest(args: argparse.Namespace) -> None:
     draws = _load_or_exit()
     if args.warmup >= len(draws):
         sys.exit(f"warmup({args.warmup})이 전체 회차 수({len(draws)})보다 작아야 합니다.")
-    available = make_strategies()
-    strategies = [available[name] for name in (args.strategies or available)]
+    strategies = args.strategies or list(make_strategies().values())
 
     def progress(done: int, total: int) -> None:
         if done % 25 == 0 or done == total:
@@ -176,6 +173,14 @@ def cmd_backtest(args: argparse.Namespace) -> None:
 
 # ---- 진입점 -----------------------------------------------------------------
 
+def _strategy_arg(text: str) -> Strategy:
+    """명령줄의 전략 표기를 전략 객체로 바꾼다. '+'로 이으면 함께 적용한다."""
+    try:
+        return resolve(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m lotto", description="로또 6/45 분석 및 번호 생성 도구")
     sub = parser.add_subparsers(dest="command", metavar="명령")
@@ -194,16 +199,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--window", type=int, default=600, metavar="N", help="추정에 쓸 최근 회차 수 (기본 600)")
     p.set_defaults(func=cmd_popularity)
 
-    names = list(make_strategies())
+    names = ", ".join(make_strategies())
     p = sub.add_parser("pick", help="번호 생성")
-    p.add_argument("-s", "--strategy", choices=names + ["all"], default="unpopular",
-                   help="전략 (기본 unpopular, all이면 전부)")
+    p.add_argument("-s", "--strategy", metavar="전략", default="unpopular",
+                   type=lambda text: text if text == "all" else _strategy_arg(text),
+                   help=f"전략: {names}. '+'로 이으면 함께 적용 (예: unpopular+exclude_last). "
+                        "all이면 전부. 기본 unpopular")
     p.add_argument("-n", "--count", type=int, default=5, help="만들 게임 수 (기본 5)")
     p.add_argument("--seed", type=int, help="같은 값을 주면 같은 번호가 나옴")
     p.set_defaults(func=cmd_pick)
 
     p = sub.add_parser("backtest", help="전략을 과거 회차에 적용해 무작위와 비교")
-    p.add_argument("--strategies", nargs="+", choices=names, metavar="전략", help="비교할 전략 (기본 전부)")
+    p.add_argument("--strategies", nargs="+", type=_strategy_arg, metavar="전략",
+                   help="비교할 전략. '+'로 이은 조합도 가능 (기본: 개별 전략 전부)")
     p.add_argument("--tickets", type=int, default=10, help="회차당 게임 수 (기본 10)")
     p.add_argument("--warmup", type=int, default=100, help="처음 몇 회차를 학습용으로만 쓸지 (기본 100)")
     p.add_argument("--seed", type=int, default=42, help="난수 시드 (기본 42)")

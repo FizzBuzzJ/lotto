@@ -3,7 +3,13 @@
 모든 전략은 generate(history, count, rng)로 조합을 만든다. history에는 '그 시점까지의'
 회차만 넘기므로, 같은 코드를 실제 추천과 백테스트에 똑같이 쓸 수 있다.
 
-새 전략을 추가하려면 Strategy를 상속해 _pick()을 구현하고 STRATEGIES에 등록하면 된다.
+전략은 세 가지 방식으로 조합에 관여하고, 여러 전략을 함께 적용할 수 있다(combine).
+  - weights(): 번호별로 뽑힐 가중치를 준다. 0이면 그 번호는 뽑히지 않는다.
+  - accept():  만들어진 조합을 받아들일지 정한다.
+  - select():  넉넉히 만든 후보 중에서 최종 조합을 고른다. (selects = True인 전략만)
+
+새 전략을 추가하려면 Strategy를 상속해 위 중 필요한 것을 구현하고 make_strategies()에 등록한다.
+웹앱(web/app.js)의 strategyParts에도 같은 규칙을 넣어야 한다.
 """
 from __future__ import annotations
 
@@ -19,9 +25,11 @@ _ALL_NUMBERS = list(range(1, 46))
 
 
 def _weighted_pick(weights: Sequence[float], rng: random.Random) -> Ticket:
-    """번호별 가중치(인덱스 = 번호)에 비례하는 확률로 서로 다른 6개를 뽑는다."""
-    pool = _ALL_NUMBERS[:]
+    """번호별 가중치(인덱스 = 번호)에 비례하는 확률로 서로 다른 6개를 뽑는다. 가중치 0인 번호는 빠진다."""
+    pool = [n for n in _ALL_NUMBERS if weights[n] > 0]
     pool_weights = [weights[n] for n in pool]
+    if len(set(pool_weights)) == 1:  # 남은 번호의 가중치가 모두 같으면 단순 추출과 같다
+        return tuple(sorted(rng.sample(pool, 6)))
     chosen = []
     for _ in range(6):
         idx = rng.choices(range(len(pool)), weights=pool_weights)[0]
@@ -56,36 +64,62 @@ class Strategy:
     name = ""  # 명령줄과 코드에서 쓰는 이름
     label = ""  # 화면에 보여 줄 이름
     description = ""
+    selects = False  # 후보 중에서 최종 조합을 고르는 전략이면 True
 
     def params(self) -> dict:
         """웹앱이 같은 방식으로 번호를 만들 때 필요한 설정값."""
         return {}
 
-    def _pick(self, history: Sequence[Draw], rng: random.Random) -> Ticket:
-        raise NotImplementedError
-
-    def _prepare(self, history: Sequence[Draw]) -> None:
+    def prepare(self, history: Sequence[Draw]) -> None:
         """조합을 뽑기 전에 history로 필요한 값을 계산해 둔다."""
 
+    def weights(self, history: Sequence[Draw]) -> Optional[list[float]]:
+        """번호별 가중치(인덱스 = 번호). 관여하지 않으면 None."""
+        return None
+
+    def accept(self, ticket: Ticket) -> bool:
+        return True
+
+    def pool_size(self, count: int) -> int:
+        """select()에 넘길 후보 수."""
+        return count
+
+    def select(self, pool: list[Ticket], count: int, rng: random.Random) -> list[Ticket]:
+        return pool[:count]
+
     def generate(self, history: Sequence[Draw], count: int, rng: random.Random) -> list[Ticket]:
-        self._prepare(history)
+        return _generate([self], history, count, rng)
+
+
+def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rng: random.Random) -> list[Ticket]:
+    """parts의 규칙을 모두 함께 적용해 서로 다른 조합 count개를 만든다."""
+    weights = [1.0] * 46
+    for part in parts:
+        part.prepare(history)
+        own = part.weights(history)
+        if own is not None:
+            weights = [a * b for a, b in zip(weights, own)]
+
+    def unique(size: int) -> list[Ticket]:
         tickets: list[Ticket] = []
         seen: set[Ticket] = set()
-        while len(tickets) < count:
-            ticket = self._pick(history, rng)
-            if ticket not in seen:
+        while len(tickets) < size:
+            ticket = _weighted_pick(weights, rng)
+            if ticket not in seen and all(part.accept(ticket) for part in parts):
                 seen.add(ticket)
                 tickets.append(ticket)
         return tickets
+
+    selector = next((part for part in parts if part.selects), None)
+    if selector is None:
+        return unique(count)
+    return selector.select(unique(selector.pool_size(count)), count, rng)
 
 
 class RandomStrategy(Strategy):
     name = "random"
     label = "무작위"
     description = "완전 무작위 (자동 구매와 같음, 비교 기준)"
-
-    def _pick(self, history, rng):
-        return tuple(sorted(rng.sample(_ALL_NUMBERS, 6)))
 
 
 class HotStrategy(Strategy):
@@ -95,17 +129,12 @@ class HotStrategy(Strategy):
 
     def __init__(self, window: int = 50):
         self.window = window
-        self._weights: list[float] = []
 
     def params(self):
         return {"window": self.window}
 
-    def _prepare(self, history):
-        counts = stats.frequency(history[-self.window:])
-        self._weights = [c + 1.0 for c in counts]
-
-    def _pick(self, history, rng):
-        return _weighted_pick(self._weights, rng)
+    def weights(self, history):
+        return [c + 1.0 for c in stats.frequency(history[-self.window:])]
 
 
 class ColdStrategy(Strategy):
@@ -115,16 +144,25 @@ class ColdStrategy(Strategy):
 
     def __init__(self, cap: int = 30):
         self.cap = cap  # 미출현 기간을 이 값까지만 반영
-        self._weights: list[float] = []
 
     def params(self):
         return {"cap": self.cap}
 
-    def _prepare(self, history):
-        self._weights = [min(g, self.cap) + 1.0 for g in stats.gaps(history)]
+    def weights(self, history):
+        return [min(g, self.cap) + 1.0 for g in stats.gaps(history)]
 
-    def _pick(self, history, rng):
-        return _weighted_pick(self._weights, rng)
+
+class ExcludeLastStrategy(Strategy):
+    name = "exclude_last"
+    label = "전회차 번호 제외"
+    description = "바로 전 회차 당첨번호 6개를 빼고 뽑음"
+
+    def weights(self, history):
+        weights = [1.0] * 46
+        if history:
+            for n in history[-1].numbers:
+                weights[n] = 0.0
+        return weights
 
 
 class BalancedStrategy(Strategy):
@@ -135,12 +173,12 @@ class BalancedStrategy(Strategy):
     def __init__(self):
         self._sum_range = (100, 176)
 
-    def _prepare(self, history):
+    def prepare(self, history):
         if len(history) >= 50:
             sums = sorted(sum(d.numbers) for d in history)
             self._sum_range = (stats.percentile(sums, 0.1), stats.percentile(sums, 0.9))
 
-    def _accept(self, ticket: Ticket) -> bool:
+    def accept(self, ticket: Ticket) -> bool:
         low, high = self._sum_range
         return (
             2 <= stats.odd_count(ticket) <= 4
@@ -149,17 +187,12 @@ class BalancedStrategy(Strategy):
             and max(stats.decade_counts(ticket).values()) <= 3
         )
 
-    def _pick(self, history, rng):
-        while True:
-            ticket = tuple(sorted(rng.sample(_ALL_NUMBERS, 6)))
-            if self._accept(ticket):
-                return ticket
-
 
 class UnpopularStrategy(Strategy):
     name = "unpopular"
     label = "비인기 조합"
     description = "남들이 덜 고르는 조합 (당첨 시 나눠 갖는 사람이 적음)"
+    selects = True
 
     def __init__(self, window: int = 600, candidates: int = 400, keep: float = 0.15,
                  refit_every: int = 25, max_overlap: int = 2):
@@ -174,7 +207,7 @@ class UnpopularStrategy(Strategy):
     def params(self):
         return {"candidates": self.candidates, "keep": self.keep, "maxOverlap": self.max_overlap}
 
-    def _prepare(self, history):
+    def prepare(self, history):
         grown = len(history) - self._fitted_len
         if self.model is None or grown < 0 or grown >= self.refit_every:
             self.model = popularity.fit(history, self.window)
@@ -185,14 +218,15 @@ class UnpopularStrategy(Strategy):
         base = self.model.score(ticket) if self.model else 0.0
         return base + pattern_penalty(ticket)
 
-    def generate(self, history, count, rng):
-        self._prepare(history)
-        pool = {tuple(sorted(rng.sample(_ALL_NUMBERS, 6))) for _ in range(max(self.candidates, count * 10))}
+    def pool_size(self, count):
+        return max(self.candidates, count * 10)
+
+    def select(self, pool, count, rng):
+        """후보 중 인기도가 낮은 쪽에서, 서로 번호가 덜 겹치는 조합을 고른다."""
         ranked = sorted(pool, key=self.score)
         shortlist = ranked[: max(count, int(len(ranked) * self.keep))]
         rng.shuffle(shortlist)
 
-        # 서로 번호가 많이 겹치지 않는 조합부터 고른다.
         tickets: list[Ticket] = []
         leftovers: list[Ticket] = []
         for ticket in shortlist:
@@ -205,7 +239,34 @@ class UnpopularStrategy(Strategy):
         return tickets + leftovers[: count - len(tickets)]
 
 
+class CombinedStrategy(Strategy):
+    """여러 전략을 함께 적용한다. 이름은 '+'로 잇는다. (예: unpopular+exclude_last)"""
+
+    def __init__(self, parts: Sequence[Strategy]):
+        self.parts = list(parts)
+        self.name = "+".join(p.name for p in self.parts)
+        self.label = " + ".join(p.label for p in self.parts)
+        self.description = "선택한 전략을 모두 함께 적용"
+
+    def generate(self, history, count, rng):
+        return _generate(self.parts, history, count, rng)
+
+
 def make_strategies() -> dict[str, Strategy]:
     """전략 이름 -> 새 전략 객체. 전략을 추가하면 여기에 등록한다."""
-    items = [RandomStrategy(), HotStrategy(), ColdStrategy(), BalancedStrategy(), UnpopularStrategy()]
+    items = [RandomStrategy(), HotStrategy(), ColdStrategy(), ExcludeLastStrategy(),
+             BalancedStrategy(), UnpopularStrategy()]
     return {s.name: s for s in items}
+
+
+def resolve(spec: str) -> Strategy:
+    """'unpopular' 또는 'unpopular+exclude_last' 같은 표기를 전략 객체로 바꾼다. 모르는 이름이면 ValueError."""
+    available = make_strategies()
+    names = [name.strip() for name in spec.split("+")]
+    unknown = [name for name in names if name not in available]
+    if unknown or not names:
+        raise ValueError(f"모르는 전략: {', '.join(unknown) or spec} (사용 가능: {', '.join(available)})")
+    if len(names) == 1:
+        return available[names[0]]
+    # 적는 순서와 상관없이 같은 조합은 같은 이름이 되도록 등록 순서로 맞춘다.
+    return CombinedStrategy([available[name] for name in available if name in names])
