@@ -122,24 +122,37 @@ def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rn
         return []
 
     # 홀짝 비율을 정한 전략이 있으면, 뽑은 뒤 거르지 않고 홀수와 짝수를 필요한 개수만큼 따로 뽑는다.
-    # (비율을 서로 다르게 둘 이상 주면 accept에서 모두 걸러져 조합이 나오지 않는다)
-    odd_need = next((part.odd for part in parts if part.odd is not None), None)
-    odd_want = 0 if odd_need is None else odd_need - sum(n % 2 for n in fixed)  # 남은 자리에 넣을 홀수 개수
+    # 비율을 여러 개 주면 그중 어느 하나에 맞는 조합을 뽑는다. (다른 전략과 달리 '모두'가 아니라 '하나라도')
+    odd_allowed = sorted({part.odd for part in parts if part.odd is not None})
+    fixed_odd = sum(n % 2 for n in fixed)
+    checks = [part for part in parts if part.odd is None]  # 홀짝은 뽑을 때 이미 맞추므로 다시 거르지 않는다.
+
+    def odd_ways(numbers: Sequence[int]) -> list[tuple[int, int]]:
+        """(남은 자리에 넣을 홀수 개수, 그렇게 채우는 경우의 수)를 허용된 홀짝 비율마다 돌려준다."""
+        odds = sum(n % 2 for n in numbers)
+        evens = len(numbers) - odds
+        found = []
+        for odd in odd_allowed:
+            want = odd - fixed_odd
+            if 0 <= want <= min(need, odds) and need - want <= evens:
+                found.append((want, math.comb(odds, want) * math.comb(evens, need - want)))
+        return found
 
     def ways(numbers: Sequence[int]) -> int:
         """numbers로 남은 자리를 채우는 경우의 수 (accept로 거르기 전)."""
-        if odd_need is None:
+        if not odd_allowed:
             return math.comb(len(numbers), need)
-        if not 0 <= odd_want <= need:
-            return 0
-        odds = sum(n % 2 for n in numbers)
-        return math.comb(odds, odd_want) * math.comb(len(numbers) - odds, need - odd_want)
+        return sum(count for _, count in odd_ways(numbers))
 
     def draw(numbers: Sequence[int]) -> list[int]:
-        if odd_need is None:
+        if not odd_allowed:
             return _weighted_pick(numbers, weights, need, rng)
-        return (_weighted_pick([n for n in numbers if n % 2], weights, odd_want, rng)
-                + _weighted_pick([n for n in numbers if not n % 2], weights, need - odd_want, rng))
+        # 비율이 여러 개면 경우의 수에 비례해서 하나를 고른다. (조합 하나하나가 같은 확률로 나오게)
+        options = odd_ways(numbers)
+        want = options[0][0] if len(options) == 1 else rng.choices(
+            [w for w, _ in options], weights=[count for _, count in options])[0]
+        return (_weighted_pick([n for n in numbers if n % 2], weights, want, rng)
+                + _weighted_pick([n for n in numbers if not n % 2], weights, need - want, rng))
 
     def candidates(numbers: Sequence[int], want: int, tries: int, fits=None) -> list[Ticket]:
         """numbers에서 뽑아 조건(과 fits)에 맞는 서로 다른 조합을 want개까지 모은다."""
@@ -154,7 +167,7 @@ def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rn
             if ticket in seen:
                 continue
             seen.add(ticket)
-            if (fits is None or fits(ticket)) and all(part.accept(ticket) for part in parts):
+            if (fits is None or fits(ticket)) and all(part.accept(ticket) for part in checks):
                 found.append(ticket)
         return found
 
@@ -315,7 +328,10 @@ class ExcludeRunStrategy(Strategy):
 
 
 class OddCountStrategy(Strategy):
-    """홀수가 정확히 odd개(짝수는 6 - odd개)인 조합만 뽑는다. 지정한 번호도 개수에 넣는다."""
+    """홀수가 정확히 odd개(짝수는 6 - odd개)인 조합만 뽑는다. 지정한 번호도 개수에 넣는다.
+
+    여러 개를 함께 쓰면(odd_4+odd_3) 그중 어느 하나에 맞는 조합을 뽑는다.
+    """
 
     group = "parity"
 

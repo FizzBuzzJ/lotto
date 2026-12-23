@@ -249,7 +249,8 @@
   for (const s of DATA.strategies) {
     const { range, run, odd } = s.params || {};
     // 홀수가 정확히 odd개인 조합만 뽑는다. (지정한 번호도 개수에 넣는다)
-    if (odd !== undefined) strategyParts[s.name] = { accept: (t) => oddCount(t) === odd, odd };
+    // 여러 개를 고르면 그중 하나에 맞으면 되므로, accept를 두지 않고 pickSpace가 한데 모아 처리한다.
+    if (odd !== undefined) strategyParts[s.name] = { odd };
     if (range) {
       strategyParts[s.name] = {
         weights: () => [0].concat(ALL_NUMBERS.map((n) => (n >= range[0] && n <= range[1] ? 0 : 1))),
@@ -264,13 +265,14 @@
    * 1번부터 45번까지 차례로 '넣는다/뺀다'를 정해 가면서, (고른 개수, 홀수 개수, 합, 지금 이어지는
    * 연속 길이, 이 번호대에서 고른 개수)별 경우의 수를 쌓는다. 균형 조합을 쓰지 않으면 합·번호대는 따지지 않고,
    * 홀수 개수는 균형 조합이나 홀짝 비율을 쓸 때만 따진다.
-   *   canUse[n]: n을 넣을 수 있는가, mustUse[n]: n이 반드시 들어가야 하는가, oddNeed: 홀수 개수(정하지 않으면 null)
+   *   canUse[n]: n을 넣을 수 있는가, mustUse[n]: n이 반드시 들어가야 하는가,
+   *   oddAllowed: 허용하는 홀수 개수들(정하지 않으면 null)
    */
   const countCache = new Map();
-  function countCombos(canUse, mustUse, maxRun, balanced, oddNeed = null) {
-    const cacheKey = [canUse.map(Number).join(""), mustUse.map(Number).join(""), maxRun, balanced, oddNeed].join("|");
+  function countCombos(canUse, mustUse, maxRun, balanced, oddAllowed = null) {
+    const cacheKey = [canUse.map(Number).join(""), mustUse.map(Number).join(""), maxRun, balanced, oddAllowed].join("|");
     if (countCache.has(cacheKey)) return countCache.get(cacheKey);
-    const trackOdd = balanced || oddNeed !== null;
+    const trackOdd = balanced || oddAllowed !== null;
     const O = trackOdd ? 7 : 1; // 홀수 개수
     const S = balanced ? 256 : 1; // 합 (최대 40+…+45 = 255)
     const R = maxRun + 1; // 이어지는 연속 길이
@@ -300,7 +302,7 @@
     let total = 0;
     for (let o = 0; o < O; o++) for (let sm = 0; sm < S; sm++) {
       if (balanced && (o < 2 || o > 4 || sm < sumRange[0] || sm > sumRange[1])) continue;
-      if (oddNeed !== null && o !== oddNeed) continue;
+      if (oddAllowed !== null && !oddAllowed.includes(o)) continue;
       for (let r = 0; r < R; r++) for (let d = 0; d < D; d++) total += cur[at(6, o, sm, r, d)];
     }
     countCache.set(cacheKey, total);
@@ -323,30 +325,36 @@
     const balanced = parts.some((part) => part.balanced);
     const mustUse = [false].concat(ALL_NUMBERS.map((n) => fixed.includes(n)));
     const canUse = [false].concat(ALL_NUMBERS.map((n) => weights[n] > 0 || mustUse[n]));
-    // 홀짝 비율. 서로 다른 비율을 둘 이상 주면 맞는 조합이 없다.
-    const oddValues = parts.filter((part) => part.odd !== undefined).map((part) => part.odd);
-    const oddNeed = oddValues.length ? oddValues[0] : null;
-    const oddClash = oddValues.some((v) => v !== oddNeed);
-    const oddWant = oddNeed === null ? 0 : oddNeed - oddCount(fixed); // 남은 자리에 넣을 홀수 개수
+    // 홀짝 비율. 여러 개를 고르면 그중 어느 하나에 맞는 조합을 뽑는다. (다른 전략과 달리 '모두'가 아니라 '하나라도')
+    const oddValues = [...new Set(parts.filter((part) => part.odd !== undefined).map((part) => part.odd))].sort((a, b) => a - b);
+    const oddAllowed = oddValues.length ? oddValues : null;
+    const oddOk = (t) => !oddAllowed || oddAllowed.includes(oddCount(t));
+    const fixedOdd = oddCount(fixed);
+    /** [남은 자리에 넣을 홀수 개수, 그렇게 채우는 경우의 수]를 허용된 홀짝 비율마다 돌려준다. */
+    const oddWays = (list) => {
+      const odds = oddCount(list);
+      const evens = list.length - odds;
+      return oddValues.map((odd) => odd - fixedOdd)
+        .filter((want) => want >= 0 && want <= Math.min(need, odds) && need - want <= evens)
+        .map((want) => [want, Math.round(comb(odds, want) * comb(evens, need - want))]);
+    };
     /** list로 남은 자리를 채우는 경우의 수 (accept로 거르기 전) */
     const ways = (list) => {
-      if (oddNeed === null) return list.length >= need ? Math.round(comb(list.length, need)) : 0;
-      const odds = oddCount(list);
-      if (oddWant < 0 || oddWant > odds || need - oddWant < 0 || need - oddWant > list.length - odds) return 0;
-      return Math.round(comb(odds, oddWant) * comb(list.length - odds, need - oddWant));
+      if (!oddAllowed) return list.length >= need ? Math.round(comb(list.length, need)) : 0;
+      return sum(oddWays(list).map(([, count]) => count));
     };
     // 역대 당첨번호 제외: 다른 조건을 모두 지키는 조합 중에서 역대 당첨번호와 같은 것만큼 더 줄어든다.
     const pastHits = !parts.some((part) => part.past) ? 0 : pastKeys.size && pastTickets.filter((t, i) =>
       pastTickets.findIndex((u) => keyOf(u) === keyOf(t)) === i // 같은 조합이 두 번 나왔으면 한 번만 센다
       && fixed.every((n) => t.includes(n)) && t.every((n) => canUse[n])
-      && parts.every((part) => part.past || !part.accept || part.accept(t))).length;
+      && oddOk(t) && parts.every((part) => part.past || !part.accept || part.accept(t))).length;
     return {
-      parts, weights, numbers, need, balanced, pastHits, oddNeed, oddWant, ways,
+      parts, weights, numbers, need, balanced, pastHits, oddAllowed, oddWays, ways,
       runLimit: Math.min(7, ...parts.filter((part) => !part.balanced).map((part) => (part.maxRun || 6) + 1)), // 연속 몇 자리부터 빼는가 (7 = 안 뺌)
       excluded: ALL_NUMBERS.filter((n) => weights[n] === 0 && !fixed.includes(n)),
       overridden: fixed.filter((n) => weights[n] === 0), // 제외 조건에 걸리지만 지정해서 들어가는 번호
       raw: ways(numbers), // 거르기 전의 조합 수
-      total: oddClash ? 0 : countCombos(canUse, mustUse, maxRun, balanced, oddNeed) - pastHits, // 조건을 모두 지키는 조합 수
+      total: countCombos(canUse, mustUse, maxRun, balanced, oddAllowed) - pastHits, // 조건을 모두 지키는 조합 수
     };
   }
 
@@ -355,13 +363,19 @@
    * 조건이 좁아 만들 수 있는 조합이 모자라면 count보다 적게 돌려준다.
    */
   function generate(names, count, fixed = [], spread = false) {
-    const { parts, weights, numbers, need, raw, total, oddNeed, oddWant, ways } = pickSpace(names, fixed);
+    const { parts, weights, numbers, need, raw, total, oddAllowed, oddWays, ways } = pickSpace(names, fixed);
     if (!total) return [];
     const pickFrom = (list, size) => (list.every((n) => weights[n] === weights[list[0]])
       ? sample(list, size) : weightedPick(weights, list, size));
     // 홀짝 비율을 정했으면, 뽑은 뒤 거르지 않고 홀수와 짝수를 필요한 개수만큼 따로 뽑는다.
-    const drawRest = (pool) => (oddNeed === null ? pickFrom(pool, need)
-      : pickFrom(pool.filter((n) => n % 2), oddWant).concat(pickFrom(pool.filter((n) => n % 2 === 0), need - oddWant)));
+    // 비율이 여러 개면 경우의 수에 비례해서 하나를 고른다. (조합 하나하나가 같은 확률로 나오게)
+    const drawRest = (pool) => {
+      if (!oddAllowed) return pickFrom(pool, need);
+      const options = oddWays(pool);
+      let at = Math.random() * sum(options.map(([, count]) => count));
+      const [want] = options.find(([, count]) => (at -= count) < 0) || options[options.length - 1];
+      return pickFrom(pool.filter((n) => n % 2), want).concat(pickFrom(pool.filter((n) => n % 2 === 0), need - want));
+    };
     /** pool에서 뽑아 조건(과 fits)에 맞는 서로 다른 조합을 want개까지 모은다. */
     const candidates = (pool, want, tries, fits) => {
       const limit = ways(pool); // 거르기 전에 만들 수 있는 조합 수
@@ -776,7 +790,7 @@
     picks: ["unpopular"], // 뽑는 방식. 비어 있으면 무작위
     excludes: [], // 번호 제외 전략
     runs: [], // 연속 번호 제외 전략 (하나만)
-    parity: [], // 홀짝 비율 전략 (하나만)
+    parity: [], // 홀짝 비율 전략 (여러 개면 그중 하나에 맞는 조합)
     fixed: new Set(), // 모든 게임에 넣을 번호
     count: 5,
     spread: false, // 게임끼리 번호가 되도록 겹치지 않게 뽑는다
@@ -888,7 +902,9 @@
         fixed.length ? `지정한 번호 ${fixed.length}개가 ${fixed.length > 1 ? "모두 " : ""}당첨번호` : "",
         space.excluded.length ? `제외한 번호 ${space.excluded.length}개는 하나도 안 나옴` : "",
         space.runLimit <= 6 ? `연속 ${space.runLimit}자리 이상이 없음` : "",
-        space.oddNeed !== null ? `홀수가 정확히 ${space.oddNeed}개(짝수 ${6 - space.oddNeed}개) 나옴` : "",
+        !space.oddAllowed ? ""
+          : space.oddAllowed.length === 1 ? `홀수가 정확히 ${space.oddAllowed[0]}개(짝수 ${6 - space.oddAllowed[0]}개) 나옴`
+            : `홀수가 ${space.oddAllowed.join("개나 ")}개 나옴`,
         space.balanced ? "균형 조합의 조건에 맞음" : "",
         space.pastHits ? `역대 당첨번호와 같은 조합(${nf.format(space.pastHits)}개)이 아님` : "",
       ].filter(Boolean).join(", ");
@@ -1023,7 +1039,8 @@
       } else if (strategy.group === "run") {
         pickState.runs = checked ? [name] : []; // 짧은 쪽이 긴 쪽을 포함하므로 하나만 고른다.
       } else if (strategy.group === "parity") {
-        pickState.parity = checked ? [name] : []; // 비율은 하나만 맞출 수 있다.
+        // 여러 개를 고르면 그중 어느 하나에 맞는 조합을 뽑는다.
+        pickState.parity = checked ? pickState.parity.concat(name) : without(pickState.parity);
       } else {
         pickState.picks = checked ? without(pickState.picks).filter((x) => x !== "random").concat(name) : without(pickState.picks);
       }
@@ -1077,7 +1094,7 @@
             "아래", wideOnly(" 숫자"), "는 역대에 그 이상 나온 비율)"),
           chips(runChoices, "even", (s) => runHistory[s.params.run])),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "홀짝 비율 (홀:짝, 하나만 · 아래 숫자는 역대 비율)" }),
+          h("legend", { class: "small muted" }, "홀짝 비율 (홀:짝, 여러 개 가능 · 아래", wideOnly(" 숫자"), "는 역대 비율)"),
           chips(parityChoices, "even seven", (s) => oddHistory[s.params.odd])),
         // 번호 지정(접어 둠)과 겹침 옵션은 한 줄에 둔다. 번호 지정을 펼치면 옵션은 그 아래로 내려간다.
         h("div", { class: "fixed-row" },
