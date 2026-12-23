@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import math
 import random
 from collections import Counter
 from typing import Optional, Sequence
@@ -24,18 +25,18 @@ Ticket = tuple[int, ...]
 _ALL_NUMBERS = list(range(1, 46))
 
 
-def _weighted_pick(weights: Sequence[float], rng: random.Random) -> Ticket:
-    """번호별 가중치(인덱스 = 번호)에 비례하는 확률로 서로 다른 6개를 뽑는다. 가중치 0인 번호는 빠진다."""
-    pool = [n for n in _ALL_NUMBERS if weights[n] > 0]
+def _weighted_pick(pool: Sequence[int], weights: Sequence[float], size: int, rng: random.Random) -> list[int]:
+    """pool에서 번호별 가중치(인덱스 = 번호)에 비례하는 확률로 서로 다른 size개를 뽑는다."""
+    pool = list(pool)
     pool_weights = [weights[n] for n in pool]
-    if len(set(pool_weights)) == 1:  # 남은 번호의 가중치가 모두 같으면 단순 추출과 같다
-        return tuple(sorted(rng.sample(pool, 6)))
+    if len(set(pool_weights)) <= 1:  # 가중치가 모두 같으면 단순 추출과 같다
+        return rng.sample(pool, size)
     chosen = []
-    for _ in range(6):
+    for _ in range(size):
         idx = rng.choices(range(len(pool)), weights=pool_weights)[0]
         chosen.append(pool.pop(idx))
         pool_weights.pop(idx)
-    return tuple(sorted(chosen))
+    return chosen
 
 
 def pattern_penalty(numbers: Sequence[int]) -> float:
@@ -64,6 +65,7 @@ class Strategy:
     name = ""  # 명령줄과 코드에서 쓰는 이름
     label = ""  # 화면에 보여 줄 이름
     description = ""
+    group = "pick"  # 화면에서 묶어 보여 줄 종류. pick: 뽑는 방식, exclude: 번호 제외
     selects = False  # 후보 중에서 최종 조합을 고르는 전략이면 True
 
     def params(self) -> dict:
@@ -87,33 +89,55 @@ class Strategy:
     def select(self, pool: list[Ticket], count: int, rng: random.Random) -> list[Ticket]:
         return pool[:count]
 
-    def generate(self, history: Sequence[Draw], count: int, rng: random.Random) -> list[Ticket]:
-        return _generate([self], history, count, rng)
+    def generate(self, history: Sequence[Draw], count: int, rng: random.Random,
+                 fixed: Sequence[int] = ()) -> list[Ticket]:
+        """조합을 최대 count개 만든다. fixed의 번호는 모든 조합에 들어간다.
+
+        조건이 좁아 만들 수 있는 조합이 모자라면 count보다 적게 돌려준다.
+        """
+        return _generate([self], history, count, rng, fixed)
 
 
-def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rng: random.Random) -> list[Ticket]:
-    """parts의 규칙을 모두 함께 적용해 서로 다른 조합 count개를 만든다."""
+def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rng: random.Random,
+              fixed: Sequence[int] = ()) -> list[Ticket]:
+    """parts의 규칙을 모두 함께 적용해 서로 다른 조합을 최대 count개 만든다.
+
+    fixed의 번호는 모든 조합에 넣고(제외 조건보다 우선), 나머지 자리만 규칙대로 뽑는다.
+    """
+    fixed = sorted(set(fixed))
+    need = 6 - len(fixed)
     weights = [1.0] * 46
     for part in parts:
         part.prepare(history)
         own = part.weights(history)
         if own is not None:
             weights = [a * b for a, b in zip(weights, own)]
+    pool = [n for n in _ALL_NUMBERS if weights[n] > 0 and n not in fixed]
+    if need < 0 or len(pool) < need:
+        return []
+    total = math.comb(len(pool), need)  # 거르기 전에 만들 수 있는 조합 수
 
-    def unique(size: int) -> list[Ticket]:
+    def collect(target: int) -> list[Ticket]:
+        target = min(target, total)
         tickets: list[Ticket] = []
         seen: set[Ticket] = set()
-        while len(tickets) < size:
-            ticket = _weighted_pick(weights, rng)
-            if ticket not in seen and all(part.accept(ticket) for part in parts):
-                seen.add(ticket)
+        # 조건이 좁으면 맞는 조합이 target보다 적을 수 있으므로, 시도 횟수에 한도를 둔다.
+        for _ in range(5000 + target * 50):
+            if len(tickets) >= target or len(seen) >= total:
+                break
+            ticket = tuple(sorted(fixed + _weighted_pick(pool, weights, need, rng)))
+            if ticket in seen:
+                continue
+            seen.add(ticket)
+            if all(part.accept(ticket) for part in parts):
                 tickets.append(ticket)
         return tickets
 
     selector = next((part for part in parts if part.selects), None)
     if selector is None:
-        return unique(count)
-    return selector.select(unique(selector.pool_size(count)), count, rng)
+        return collect(count)
+    candidates = collect(selector.pool_size(count))
+    return selector.select(candidates, min(count, len(candidates)), rng)
 
 
 class RandomStrategy(Strategy):
@@ -156,6 +180,7 @@ class ExcludeLastStrategy(Strategy):
     name = "exclude_last"
     label = "전회차 번호 제외"
     description = "바로 전 회차 당첨번호 6개를 빼고 뽑음"
+    group = "exclude"
 
     def weights(self, history):
         weights = [1.0] * 46
@@ -163,6 +188,25 @@ class ExcludeLastStrategy(Strategy):
             for n in history[-1].numbers:
                 weights[n] = 0.0
         return weights
+
+
+class ExcludeRangeStrategy(Strategy):
+    """low~high 번호를 빼고 뽑는다."""
+
+    group = "exclude"
+
+    def __init__(self, low: int, high: int):
+        self.low = low
+        self.high = high
+        self.name = f"exclude_{low}_{high}"
+        self.label = f"{low}~{high} 제외"
+        self.description = f"{low}번부터 {high}번까지를 빼고 뽑음"
+
+    def params(self):
+        return {"range": [self.low, self.high]}
+
+    def weights(self, history):
+        return [0.0 if self.low <= n <= self.high else 1.0 for n in range(46)]
 
 
 class BalancedStrategy(Strategy):
@@ -248,14 +292,17 @@ class CombinedStrategy(Strategy):
         self.label = " + ".join(p.label for p in self.parts)
         self.description = "선택한 전략을 모두 함께 적용"
 
-    def generate(self, history, count, rng):
-        return _generate(self.parts, history, count, rng)
+        self.group = "combined"
+
+    def generate(self, history, count, rng, fixed=()):
+        return _generate(self.parts, history, count, rng, fixed)
 
 
 def make_strategies() -> dict[str, Strategy]:
     """전략 이름 -> 새 전략 객체. 전략을 추가하면 여기에 등록한다."""
-    items = [RandomStrategy(), HotStrategy(), ColdStrategy(), ExcludeLastStrategy(),
-             BalancedStrategy(), UnpopularStrategy()]
+    items = [RandomStrategy(), HotStrategy(), ColdStrategy(), BalancedStrategy(), UnpopularStrategy(),
+             ExcludeLastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
+             ExcludeRangeStrategy(20, 29), ExcludeRangeStrategy(30, 39), ExcludeRangeStrategy(40, 45)]
     return {s.name: s for s in items}
 
 

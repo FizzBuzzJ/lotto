@@ -120,12 +120,23 @@ def cmd_pick(args: argparse.Namespace) -> None:
     scorer = UnpopularStrategy()
     scorer.prepare(draws)
 
+    fixed = sorted(set(args.fix or []))
+    if len(fixed) > 5 or any(not 1 <= n <= 45 for n in fixed):
+        sys.exit("--fix에는 1~45 사이의 번호를 5개까지 줄 수 있습니다.")
+
     last = draws[-1]
     print(f"{last.round + 1}회차용 번호  (데이터: {last.round}회 {last.date}까지)")
+    if fixed:
+        print(f"지정한 번호: {_format_ticket(fixed)}  (모든 조합에 들어갑니다)")
     for strategy in chosen:
         print()
         print(f"[{strategy.name}] {strategy.label}: {strategy.description}")
-        for i, ticket in enumerate(strategy.generate(draws, args.count, rng), 1):
+        tickets = strategy.generate(draws, args.count, rng, fixed)
+        if not tickets:
+            print("  조건에 맞는 조합이 없습니다. 조건을 줄여 보세요.")
+        elif len(tickets) < args.count:
+            print(f"  조건에 맞는 조합이 {len(tickets)}개뿐입니다.")
+        for i, ticket in enumerate(tickets, 1):
             odd = stats.odd_count(ticket)
             crowd = math.exp(scorer.score(ticket))
             print(f"  {i:2d})  {_format_ticket(ticket)}    합 {sum(ticket):3d} · 홀{odd} 짝{6 - odd} · 겹침 지수 {crowd:.2f}")
@@ -206,6 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"전략: {names}. '+'로 이으면 함께 적용 (예: unpopular+exclude_last). "
                         "all이면 전부. 기본 unpopular")
     p.add_argument("-n", "--count", type=int, default=5, help="만들 게임 수 (기본 5)")
+    p.add_argument("--fix", type=int, nargs="+", metavar="번호", help="모든 조합에 넣을 번호 (5개까지)")
     p.add_argument("--seed", type=int, help="같은 값을 주면 같은 번호가 나옴")
     p.set_defaults(func=cmd_pick)
 
@@ -232,7 +244,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     try:
         args.func(args)
-    except data.FetchError as exc:
+    except (data.FetchError, ValueError) as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

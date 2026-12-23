@@ -79,6 +79,8 @@ def run(
         for strategy in strategies:
             result = results[strategy.name]
             tickets = strategy.generate(history, tickets_per_round, rng)
+            if not tickets:
+                raise ValueError(f"{strategy.name}: 조건에 맞는 조합을 만들 수 없습니다.")
             matched_total = 0
             for ticket in tickets:
                 matched_total += len(winning.intersection(ticket))

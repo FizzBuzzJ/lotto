@@ -16,7 +16,7 @@ from .strategies import make_strategies
 
 WEB_DATA_FILE = Path(__file__).resolve().parent.parent / "web" / "data.js"
 
-BACKTEST_TICKETS = 10
+BACKTEST_TICKETS = 50
 BACKTEST_WARMUP = 100
 BACKTEST_SEED = 42
 
@@ -36,7 +36,8 @@ def build(draws: Sequence[Draw]) -> dict:
         # 한 회차 = [회차, 날짜, 번호 6개, 보너스, 1등 당첨자 수, 1~5등 1인당 당첨금]
         "draws": [[d.round, d.date, *d.numbers, d.bonus, d.winners[0], *d.amounts] for d in draws],
         "strategies": [
-            {"name": s.name, "label": s.label, "description": s.description, "params": s.params()}
+            {"name": s.name, "label": s.label, "description": s.description, "group": s.group,
+             "params": s.params()}
             for s in strategies.values()
         ],
         "popularity": {
