@@ -234,21 +234,68 @@
     hot: { weights: (params) => frequency(draws.slice(-params.window)).map((c) => c + 1) },
     cold: { weights: (params) => gaps(draws).map((g) => Math.min(g, params.cap) + 1) },
     exclude_last: { weights: () => [0].concat(ALL_NUMBERS.map((n) => (last.numbers.includes(n) ? 0 : 1))) },
-    balanced: { accept: acceptBalanced },
+    balanced: { accept: acceptBalanced, maxRun: 2, balanced: true },
     unpopular: {
       poolSize: (count, params) => Math.max(params.candidates, count * 10),
       select: selectUnpopular,
     },
   };
 
-  // 구간 제외 전략(1~9 제외 등)은 data.js의 params.range로 만든다.
+  // 구간 제외(1~9 제외 등)와 연속 번호 제외 전략은 data.js의 params로 만든다.
   for (const s of DATA.strategies) {
-    const range = s.params && s.params.range;
+    const { range, run } = s.params || {};
     if (range) {
       strategyParts[s.name] = {
         weights: () => [0].concat(ALL_NUMBERS.map((n) => (n >= range[0] && n <= range[1] ? 0 : 1))),
       };
     }
+    // 연속한 번호가 run개 이상 들어 있는 조합을 뺀다. (허용되는 가장 긴 연속은 run - 1)
+    if (run) strategyParts[s.name] = { accept: (t) => longestRun(t) < run, maxRun: run - 1 };
+  }
+
+  /**
+   * 조건을 모두 지키는 조합의 수를 정확히 센다.
+   * 1번부터 45번까지 차례로 '넣는다/뺀다'를 정해 가면서, (고른 개수, 홀수 개수, 합, 지금 이어지는
+   * 연속 길이, 이 번호대에서 고른 개수)별 경우의 수를 쌓는다. 균형 조합을 쓰지 않으면 홀수·합·번호대는 따지지 않는다.
+   *   canUse[n]: n을 넣을 수 있는가, mustUse[n]: n이 반드시 들어가야 하는가
+   */
+  const countCache = new Map();
+  function countCombos(canUse, mustUse, maxRun, balanced) {
+    const cacheKey = [canUse.map(Number).join(""), mustUse.map(Number).join(""), maxRun, balanced].join("|");
+    if (countCache.has(cacheKey)) return countCache.get(cacheKey);
+    const O = balanced ? 7 : 1; // 홀수 개수
+    const S = balanced ? 256 : 1; // 합 (최대 40+…+45 = 255)
+    const R = maxRun + 1; // 이어지는 연속 길이
+    const D = balanced ? 4 : 1; // 이 번호대에서 고른 개수 (3개까지)
+    const at = (c, o, s, r, d) => (((c * O + o) * S + s) * R + r) * D + d;
+    let cur = new Float64Array(7 * O * S * R * D);
+    let next = new Float64Array(cur.length);
+    cur[0] = 1;
+    for (let n = 1; n <= 45; n++) {
+      next.fill(0);
+      const newDecade = (n - 1) % 10 === 0;
+      const odd = balanced ? n % 2 : 0;
+      const add = balanced ? n : 0;
+      for (let c = 0; c <= 6; c++) for (let o = 0; o < O; o++) for (let sm = 0; sm < S; sm++) {
+        for (let r = 0; r < R; r++) for (let d = 0; d < D; d++) {
+          const ways = cur[at(c, o, sm, r, d)];
+          if (!ways) continue;
+          const d0 = newDecade ? 0 : d;
+          if (!mustUse[n]) next[at(c, o, sm, 0, d0)] += ways;
+          if (canUse[n] && c < 6 && r < maxRun && (!balanced || (d0 < 3 && sm + add < S))) {
+            next[at(c + 1, o + odd, sm + add, r + 1, balanced ? d0 + 1 : 0)] += ways;
+          }
+        }
+      }
+      [cur, next] = [next, cur];
+    }
+    let total = 0;
+    for (let o = 0; o < O; o++) for (let sm = 0; sm < S; sm++) {
+      if (balanced && (o < 2 || o > 4 || sm < sumRange[0] || sm > sumRange[1])) continue;
+      for (let r = 0; r < R; r++) for (let d = 0; d < D; d++) total += cur[at(6, o, sm, r, d)];
+    }
+    countCache.set(cacheKey, total);
+    return total;
   }
 
   /**
@@ -263,11 +310,17 @@
     }
     const numbers = ALL_NUMBERS.filter((n) => weights[n] > 0 && !fixed.includes(n));
     const need = 6 - fixed.length;
+    const maxRun = Math.min(6, ...parts.map((part) => part.maxRun || 6)); // 허용되는 가장 긴 연속
+    const balanced = parts.some((part) => part.balanced);
+    const mustUse = [false].concat(ALL_NUMBERS.map((n) => fixed.includes(n)));
+    const canUse = [false].concat(ALL_NUMBERS.map((n) => weights[n] > 0 || mustUse[n]));
     return {
-      parts, weights, numbers, need,
+      parts, weights, numbers, need, balanced,
+      runLimit: Math.min(7, ...parts.filter((part) => !part.balanced).map((part) => (part.maxRun || 6) + 1)), // 연속 몇 자리부터 빼는가 (7 = 안 뺌)
       excluded: ALL_NUMBERS.filter((n) => weights[n] === 0 && !fixed.includes(n)),
       overridden: fixed.filter((n) => weights[n] === 0), // 제외 조건에 걸리지만 지정해서 들어가는 번호
-      total: numbers.length >= need ? Math.round(comb(numbers.length, need)) : 0, // 거르기 전에 만들 수 있는 조합 수
+      raw: numbers.length >= need ? Math.round(comb(numbers.length, need)) : 0, // 거르기 전의 조합 수
+      total: countCombos(canUse, mustUse, maxRun, balanced), // 조건을 모두 지키는 조합 수
     };
   }
 
@@ -276,15 +329,16 @@
    * 조건이 좁아 만들 수 있는 조합이 모자라면 count보다 적게 돌려준다.
    */
   function generate(names, count, fixed = []) {
-    const { parts, weights, numbers, need, total } = pickSpace(names, fixed);
+    const { parts, weights, numbers, need, raw, total } = pickSpace(names, fixed);
     if (!total) return [];
     const uniform = numbers.every((n) => weights[n] === weights[numbers[0]]);
     const collect = (target) => {
       target = Math.min(target, total);
       const seen = new Set();
       const tickets = [];
-      // 조건이 좁으면 맞는 조합이 target보다 적을 수 있으므로, 시도 횟수에 한도를 둔다.
-      for (let tries = 5000 + target * 50; tries > 0 && tickets.length < target && seen.size < total; tries--) {
+      // 뽑은 뒤 조건에 안 맞으면 버리는 방식이라, 맞는 조합이 드물수록 시도 횟수를 늘리되 한도를 둔다.
+      let tries = Math.min(300000, 5000 + Math.ceil((target * 20 * raw) / total));
+      for (; tries > 0 && tickets.length < target && seen.size < raw; tries--) {
         const rest = uniform ? sample(numbers, need) : weightedPick(weights, numbers, need);
         const ticket = fixed.concat(rest).sort((a, b) => a - b);
         const key = keyOf(ticket);
@@ -625,6 +679,7 @@
   const pickState = {
     picks: ["unpopular"], // 뽑는 방식. 비어 있으면 무작위
     excludes: [], // 번호 제외 전략
+    runs: [], // 연속 번호 제외 전략 (하나만)
     fixed: new Set(), // 모든 게임에 넣을 번호
     count: 5,
     tickets: [], resultStrategy: "", resultFixed: [], note: "",
@@ -713,12 +768,14 @@
     const restricted = space.total < TOTAL_COMBOS;
     let split = null;
     if (!space.total) {
-      split = h("p", { class: "warn-text", text: "남은 번호가 모자라 조합을 만들 수 없습니다. 제외 조건을 줄여 주세요." });
+      split = h("p", { class: "warn-text", text: "이 조건을 모두 지키는 조합이 없습니다. 조건을 줄여 주세요." });
     } else if (restricted) {
       const hit = space.total / TOTAL_COMBOS; // 예측(제외·지정)이 맞을 확률
       const bet = [
-        fixed.length ? `지정한 번호 ${fixed.length}개가 모두 당첨번호` : "",
+        fixed.length ? `지정한 번호 ${fixed.length}개가 ${fixed.length > 1 ? "모두 " : ""}당첨번호` : "",
         space.excluded.length ? `제외한 번호 ${space.excluded.length}개는 하나도 안 나옴` : "",
+        space.runLimit <= 6 ? `연속 ${space.runLimit}자리 이상이 없음` : "",
+        space.balanced ? "균형 조합의 조건에 맞음" : "",
       ].filter(Boolean).join(", ");
       split = [
         h("p", { text: `지금 조건은 "${bet}"에 거는 것과 같습니다. 만들 수 있는 조합은 ${nf.format(space.total)}가지로 줄어듭니다.` }),
@@ -750,8 +807,9 @@
   function renderPick() {
     // 화면에 낼 전략. 웹앱이 만드는 법을 아는 것만 낸다.
     const known = DATA.strategies.filter((s) => strategyParts[s.name]);
-    const pickChoices = known.filter((s) => s.group !== "exclude").reverse(); // 추천 전략이 앞에 오도록
+    const pickChoices = known.filter((s) => s.group === "pick").reverse(); // 추천 전략이 앞에 오도록
     const excludeChoices = known.filter((s) => s.group === "exclude");
+    const runChoices = known.filter((s) => s.group === "run");
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
     const output = h("output");
@@ -766,7 +824,7 @@
       } }, "지정 해제");
     const drawButton = h("button", { class: "btn primary", type: "button", onclick: draw }, "번호 뽑기");
 
-    const names = () => pickState.picks.concat(pickState.excludes);
+    const names = () => pickState.picks.concat(pickState.excludes, pickState.runs);
     const fixedNumbers = () => [...pickState.fixed].sort((a, b) => a - b);
 
     /** 고른 조건을 화면에 반영한다. 뽑는 방식을 하나도 고르지 않은 상태는 '무작위'와 같다. */
@@ -795,6 +853,8 @@
       const without = (list) => list.filter((x) => x !== name);
       if (strategy.group === "exclude") {
         pickState.excludes = checked ? pickState.excludes.concat(name) : without(pickState.excludes);
+      } else if (strategy.group === "run") {
+        pickState.runs = checked ? [name] : []; // 짧은 쪽이 긴 쪽을 포함하므로 하나만 고른다.
       } else if (name === "random") {
         pickState.picks = ["random"]; // 무작위는 '뽑는 방식 없음'이라 다른 방식과 함께 고를 수 없다.
       } else {
@@ -807,10 +867,13 @@
       const chosen = names();
       const fixed = fixedNumbers();
       const tickets = generate(chosen, pickState.count, fixed);
+      const possible = pickSpace(chosen, fixed).total;
       Object.assign(pickState, {
         tickets, resultStrategy: strategyKey(chosen), resultFixed: fixed,
         note: !tickets.length ? "조건에 맞는 조합이 없습니다. 조건을 줄여 주세요."
-          : tickets.length < pickState.count ? `조건에 맞는 조합이 ${tickets.length}개뿐입니다.` : "",
+          : tickets.length >= pickState.count ? ""
+          : possible <= tickets.length ? `조건에 맞는 조합이 ${tickets.length}개뿐입니다.`
+          : `조건이 좁아 ${tickets.length}개만 찾았습니다. 다시 누르면 더 찾을 수도 있습니다.`,
       });
       renderPickResults();
     }
@@ -835,7 +898,10 @@
           chips(pickChoices)),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "번호 제외" }),
-          chips(excludeChoices),
+          chips(excludeChoices)),
+        h("fieldset", { class: "strategies" },
+          h("legend", { class: "small muted", text: "연속 번호 제외 (하나만 고릅니다)" }),
+          chips(runChoices),
           description),
         h("details", { class: "fixed-box" },
           h("summary", null, "번호 지정: ", fixedSummary),

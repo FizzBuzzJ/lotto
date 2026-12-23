@@ -65,7 +65,7 @@ class Strategy:
     name = ""  # 명령줄과 코드에서 쓰는 이름
     label = ""  # 화면에 보여 줄 이름
     description = ""
-    group = "pick"  # 화면에서 묶어 보여 줄 종류. pick: 뽑는 방식, exclude: 번호 제외
+    group = "pick"  # 화면에서 묶어 보여 줄 종류. pick: 뽑는 방식, exclude: 번호 제외, run: 연속 번호 제외
     selects = False  # 후보 중에서 최종 조합을 고르는 전략이면 True
 
     def params(self) -> dict:
@@ -209,6 +209,24 @@ class ExcludeRangeStrategy(Strategy):
         return [0.0 if self.low <= n <= self.high else 1.0 for n in range(46)]
 
 
+class ExcludeRunStrategy(Strategy):
+    """연속한 번호가 length개 이상 들어 있는 조합을 뺀다. (예: length=5이면 1,20,21,22,23,24도 빠진다)"""
+
+    group = "run"
+
+    def __init__(self, length: int):
+        self.length = length
+        self.name = f"exclude_run_{length}"
+        self.label = f"연속 {length}자리 제외"
+        self.description = f"연속한 번호가 {length}개 이상 들어 있는 조합을 빼고 뽑음"
+
+    def params(self):
+        return {"run": self.length}
+
+    def accept(self, ticket):
+        return stats.longest_run(ticket) < self.length
+
+
 class BalancedStrategy(Strategy):
     name = "balanced"
     label = "균형 조합"
@@ -302,7 +320,8 @@ def make_strategies() -> dict[str, Strategy]:
     """전략 이름 -> 새 전략 객체. 전략을 추가하면 여기에 등록한다."""
     items = [RandomStrategy(), HotStrategy(), ColdStrategy(), BalancedStrategy(), UnpopularStrategy(),
              ExcludeLastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
-             ExcludeRangeStrategy(20, 29), ExcludeRangeStrategy(30, 39), ExcludeRangeStrategy(40, 45)]
+             ExcludeRangeStrategy(20, 29), ExcludeRangeStrategy(30, 39), ExcludeRangeStrategy(40, 45),
+             *(ExcludeRunStrategy(length) for length in range(2, 7))]
     return {s.name: s for s in items}
 
 
