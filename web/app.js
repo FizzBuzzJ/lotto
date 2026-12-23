@@ -355,7 +355,7 @@
         .sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
       store.persist();
       renderSaved();
-      renderPickResults();
+      refreshTicketLists();
     },
     setSyncState(state) {
       store.syncState = state;
@@ -372,6 +372,30 @@
     return h("div", { class: "balls" },
       numbers.map((n) => ball(n)),
       bonus ? [h("span", { class: "plus", text: "+", "aria-label": "보너스" }), ball(bonus)] : null);
+  }
+  /** 1~45 번호판. 누른 번호를 picked(Set)에 최대 max개까지 담고, 바뀔 때마다 onChange를 부른다. */
+  function numberGrid(picked, max, onChange) {
+    const buttons = ALL_NUMBERS.map((n) => h("button", {
+      class: `num g${Math.min(4, Math.floor((n - 1) / 10))}`, type: "button", "aria-pressed": "false", text: n,
+      onclick() {
+        if (picked.has(n)) picked.delete(n);
+        else if (picked.size < max) picked.add(n);
+        onChange();
+      },
+    }));
+    return {
+      el: h("div", { class: "num-grid", role: "group", "aria-label": "번호 선택" }, buttons),
+      /** picked의 내용을 버튼에 반영한다. */
+      refresh() {
+        const full = picked.size >= max;
+        buttons.forEach((button, i) => {
+          const on = picked.has(i + 1);
+          button.classList.toggle("on", on);
+          button.setAttribute("aria-pressed", String(on));
+          button.disabled = full && !on;
+        });
+      },
+    };
   }
   function table(headers, rows, rowClass) {
     return h("div", { class: "table-wrap" },
@@ -591,6 +615,12 @@
       }, saved ? "★ 저장됨" : "☆ 저장"));
   }
 
+  /** 저장 여부가 바뀌었을 때, 조합을 보여 주는 목록들의 ☆/★ 표시를 맞춘다. */
+  function refreshTicketLists() {
+    renderPickResults();
+    renderWheelResults();
+  }
+
   function renderPickResults() {
     const box = $("#pick-results");
     if (!pickState.tickets.length) {
@@ -607,12 +637,12 @@
             for (const t of pickState.tickets) {
               if (!store.has(nextRound, t)) store.toggle(nextRound, t, pickState.resultStrategy);
             }
-            renderPickResults();
+            refreshTicketLists();
             renderSaved();
           },
         }, allSaved ? "모두 저장됨" : "모두 저장")),
       pickState.tickets.map((t) => ticketRow(t, nextRound, pickState.resultStrategy, () => {
-        renderPickResults();
+        refreshTicketLists();
         renderSaved();
       })),
       h("p", { class: "muted small", style: "margin:10px 0 0",
@@ -673,8 +703,173 @@
               renderPickResults();
             },
           }, "번호 뽑기"))),
-      h("div", { class: "card", id: "pick-results", hidden: true, "aria-live": "polite" }));
+      h("div", { class: "card", id: "pick-results", hidden: true, "aria-live": "polite" }),
+      h("div", { id: "wheel-box" }));
     showChosen();
+  }
+
+  // ---- 휠링 -----------------------------------------------------------------
+  // 번호를 여러 개 골라 두고, 그중 몇 개가 당첨번호이면 정해진 등수가 반드시 나오게 조합을 짠다.
+  const WHEEL = "wheel"; // 휠링으로 만든 번호의 strategy 값
+  const WHEEL_MIN = 7;
+  const WHEEL_MAX = 12;
+  const WHEEL_LIMIT = 100; // 판매점에서 한 번에 살 수 있는 한도(10만원)
+  const MATCH_RANK = { 3: "5등", 4: "4등", 5: "3등", 6: "1등" };
+  // [고른 번호 중 당첨번호 개수, 그때 보장할 일치 개수]
+  const WHEEL_OPTIONS = [[3, 3], [4, 3], [4, 4], [5, 3], [5, 4], [5, 5], [6, 3], [6, 4], [6, 5], [6, 6]];
+  const wheelState = { tickets: [], numbers: [], hit: 0, match: 0, note: "" };
+
+  /** 0..n-1 중 size개를 고르는 모든 경우를 비트마스크로 돌려준다. */
+  function subsetMasks(n, size) {
+    const masks = [];
+    (function walk(start, left, mask) {
+      if (!left) {
+        masks.push(mask);
+        return;
+      }
+      for (let i = start; i <= n - left; i++) walk(i + 1, left - 1, mask | (1 << i));
+    })(0, size, 0);
+    return masks;
+  }
+  function bitCount(x) {
+    let count = 0;
+    for (; x; x &= x - 1) count++;
+    return count;
+  }
+
+  /**
+   * numbers 중 hit개가 당첨번호이면 match개 이상 맞는 조합이 반드시 하나는 있도록 조합을 고른다.
+   * 아직 보장되지 않은 경우를 가장 많이 덮는 조합부터 하나씩 고르는 방식이라, 가능한 최소 게임 수보다 많을 수 있다.
+   */
+  function buildWheel(numbers, hit, match) {
+    const candidates = subsetMasks(numbers.length, 6);
+    const toTicket = (mask) => numbers.filter((_, i) => mask & (1 << i));
+    if (hit === 6 && match === 6) return candidates.map(toTicket); // 모든 조합
+    const cases = subsetMasks(numbers.length, hit); // 당첨번호가 될 수 있는 hit개 묶음
+    const covers = candidates.map((c) => {
+      const list = [];
+      cases.forEach((t, j) => {
+        if (bitCount(c & t) >= match) list.push(j);
+      });
+      return list;
+    });
+    const open = new Uint8Array(cases.length).fill(1);
+    let left = cases.length;
+    const chosen = [];
+    while (left) {
+      let best = 0;
+      let bestGain = 0;
+      covers.forEach((list, i) => {
+        let gain = 0;
+        for (const j of list) gain += open[j];
+        if (gain > bestGain) {
+          bestGain = gain;
+          best = i;
+        }
+      });
+      for (const j of covers[best]) {
+        left -= open[j];
+        open[j] = 0;
+      }
+      chosen.push(candidates[best]);
+    }
+    return chosen.map(toTicket);
+  }
+
+  /** 고른 n개 안에 당첨번호가 hit개 이상 들어올 확률 */
+  function wheelHitChance(n, hit) {
+    let ways = 0;
+    for (let k = hit; k <= 6; k++) ways += comb(n, k) * comb(45 - n, 6 - k);
+    return ways / comb(45, 6);
+  }
+
+  function renderWheelResults() {
+    const box = $("#wheel-results");
+    if (!box) return;
+    const { tickets, numbers, hit, match, note } = wheelState;
+    if (!tickets.length) {
+      mount(box, note ? h("p", { class: "notice", text: note }) : null);
+      return;
+    }
+    const allSaved = tickets.every((t) => store.has(nextRound, t));
+    const onChange = () => {
+      refreshTicketLists();
+      renderSaved();
+    };
+    mount(box, h("div", { class: "list-head" },
+        h("h3", { text: `휠링 ${tickets.length}게임 · ${nf.format(tickets.length * 1000)}원` }),
+        h("button", {
+          class: "btn", type: "button", disabled: allSaved,
+          onclick() {
+            for (const t of tickets) {
+              if (!store.has(nextRound, t)) store.toggle(nextRound, t, WHEEL);
+            }
+            onChange();
+          },
+        }, allSaved ? "모두 저장됨" : "모두 저장")),
+      h("p", { class: "sub", text: `${numbers.join(", ")} 중 ${hit}개 이상이 ${nextRound}회 당첨번호이면, ${MATCH_RANK[match]} 이상이 반드시 한 게임은 나옵니다.` }),
+      tickets.map((t) => ticketRow(t, nextRound, WHEEL, onChange)),
+      h("p", { class: "muted small", style: "margin:10px 0 0",
+        text: "가장 적은 게임 수를 찾아 주는 계산은 아니어서, 같은 보장을 더 적은 게임으로 만들 수 있는 경우도 있습니다. 당첨 확률은 산 게임 수만큼만 늘어납니다." }));
+  }
+
+  function renderWheel() {
+    const picked = new Set();
+    const guarantee = h("select", { class: "field", id: "wheel-guarantee", onchange: update },
+      WHEEL_OPTIONS.map(([hit, match]) => h("option", {
+        value: `${hit}-${match}`, selected: hit === 4 && match === 3,
+        text: `${hit}개 맞으면 ${MATCH_RANK[match]} 이상${hit === 6 && match === 6 ? " (모든 조합)" : ""}`,
+      })));
+    const status = h("p", { class: "small muted wheel-status" });
+    const build = h("button", { class: "btn primary", type: "button", onclick: run }, "조합 짜기");
+    const clear = h("button", { class: "btn", type: "button",
+      onclick() {
+        picked.clear();
+        update();
+      } }, "지우기");
+    const grid = numberGrid(picked, WHEEL_MAX, update);
+    const chosen = () => guarantee.value.split("-").map(Number);
+
+    function update() {
+      grid.refresh();
+      const n = picked.size;
+      if (n < WHEEL_MIN) {
+        status.textContent = `번호를 ${WHEEL_MIN}~${WHEEL_MAX}개 골라 주세요. (지금 ${n}개)`;
+      } else {
+        const [hit] = chosen();
+        const chance = wheelHitChance(n, hit);
+        status.textContent = `${n}개 선택 · 이 중 ${hit}개 이상이 당첨번호일 확률 ${(chance * 100).toFixed(chance < 0.001 ? 4 : 2)}%`
+          + ` (약 ${nf.format(Math.round(1 / chance))}회에 한 번)`;
+      }
+      build.disabled = n < WHEEL_MIN;
+      clear.disabled = !n;
+    }
+
+    function run() {
+      const numbers = [...picked].sort((a, b) => a - b);
+      const [hit, match] = chosen();
+      const tickets = buildWheel(numbers, hit, match);
+      const tooMany = tickets.length > WHEEL_LIMIT;
+      Object.assign(wheelState, {
+        tickets: tooMany ? [] : tickets, numbers, hit, match,
+        note: tooMany
+          ? `이 조건에는 ${nf.format(tickets.length)}게임(${nf.format(tickets.length * 1000)}원)이 필요합니다. `
+            + `판매점에서 한 번에 살 수 있는 한도(${WHEEL_LIMIT}게임, 10만원)를 넘으니, 번호를 줄이거나 보장 조건을 낮춰 주세요.`
+          : "",
+      });
+      renderWheelResults();
+    }
+
+    mount($("#wheel-box"), h("details", { class: "card manual" },
+      h("summary", { text: "휠링 (고른 번호 묶음으로 조합 짜기)" }),
+      h("p", { class: "sub", text: "번호를 넉넉히 골라 두면, 그중 몇 개가 당첨번호일 때 정해진 등수가 반드시 한 게임은 나오도록 조합을 짭니다. 당첨 확률을 높이는 방법은 아니고, 고른 번호가 맞았을 때 놓치지 않게 해 주는 방법입니다." }),
+      grid.el,
+      h("div", { class: "manual-round wheel-guarantee" },
+        h("label", { for: "wheel-guarantee", text: "보장" }), guarantee),
+      status,
+      h("div", { class: "actions" }, clear, build),
+      h("div", { id: "wheel-results", "aria-live": "polite" })));
+    update();
   }
 
   // ---- 내 번호 --------------------------------------------------------------
@@ -696,15 +891,10 @@
     const roundInput = h("input", { class: "field", id: "manual-round", type: "number", inputmode: "numeric",
       min: firstRound, max: maxRound, value: nextRound, oninput: update });
     const roundNote = h("span", { class: "small" });
-    const buttons = ALL_NUMBERS.map((n) => h("button", {
-      class: `num g${Math.min(4, Math.floor((n - 1) / 10))}`, type: "button", "aria-pressed": "false", text: n,
-      onclick() {
-        if (picked.has(n)) picked.delete(n);
-        else if (picked.size < 6) picked.add(n);
-        message.textContent = "";
-        update();
-      },
-    }));
+    const grid = numberGrid(picked, 6, () => {
+      message.textContent = "";
+      update();
+    });
     const summary = h("div", { class: "manual-summary" });
     const message = h("p", { class: "manual-message small", role: "status" });
     const saveButton = h("button", { class: "btn primary", type: "button", onclick: save }, "저장");
@@ -735,12 +925,7 @@
       }
 
       const full = picked.size === 6;
-      for (const button of buttons) {
-        const on = picked.has(Number(button.textContent));
-        button.classList.toggle("on", on);
-        button.setAttribute("aria-pressed", String(on));
-        button.disabled = full && !on;
-      }
+      grid.refresh();
 
       const numbers = [...picked].sort((a, b) => a - b);
       if (!numbers.length) {
@@ -771,7 +956,7 @@
       message.textContent = `${round}회에 저장했습니다. 계속 입력할 수 있습니다.`;
       update();
       renderSaved();
-      renderPickResults();
+      refreshTicketLists();
     }
 
     mount($("#manual-box"), h("details", { class: "card manual" },
@@ -779,7 +964,7 @@
       h("p", { class: "sub", text: "구매한 번호를 넣어 두면 추첨 결과가 반영될 때 자동으로 채점됩니다." }),
       h("div", { class: "manual-round" },
         h("label", { for: "manual-round", text: "회차" }), roundInput, roundNote),
-      h("div", { class: "num-grid", role: "group", "aria-label": "번호 선택" }, buttons),
+      grid.el,
       summary,
       h("div", { class: "actions" }, clearButton, saveButton),
       message));
@@ -787,7 +972,7 @@
   }
 
   function savedTicketRow(item, draw) {
-    const source = item.strategy === MANUAL ? "직접 입력" : strategyLabel(item.strategy);
+    const source = { [MANUAL]: "직접 입력", [WHEEL]: "휠링" }[item.strategy] || strategyLabel(item.strategy);
     let balls, resultText, isWin = false;
     if (draw) {
       const rank = rankOf(item.numbers, draw);
@@ -812,7 +997,7 @@
         onclick() {
           store.toggle(item.round, item.numbers);
           renderSaved();
-          renderPickResults();
+          refreshTicketLists();
         },
       }, "삭제"));
   }
@@ -838,7 +1023,7 @@
                 if (confirm(`${round}회에 저장한 번호 ${items.length}개를 모두 지울까요?`)) {
                   store.removeRound(round);
                   renderSaved();
-                  renderPickResults();
+                  refreshTicketLists();
                 }
               },
             }, "이 회차 모두 삭제")),
@@ -1062,6 +1247,7 @@
 
   renderHeader();
   renderPick();
+  renderWheel();
   renderManual();
   renderSaved();
   renderStats();

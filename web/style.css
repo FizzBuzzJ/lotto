@@ -233,6 +233,13 @@ details.manual { margin-top: 0; }
 .num:disabled:hover { background: var(--surface); }
 .manual-summary { margin: 14px 0 12px; min-height: 64px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
 .manual-summary p { margin: 0; }
+.wheel-guarantee { margin: 14px 0 8px; }
+.wheel-guarantee select { flex: 1 1 200px; max-width: 320px; }
+.wheel-status { margin: 0 0 12px; min-height: 1.5em; }
+#wheel-results:not(:empty) { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+#wheel-results h3 { margin: 0; font-size: 15px; }
+#wheel-results .sub { color: var(--text-2); font-size: 13px; margin: 4px 0 6px; }
+#wheel-results .notice { margin: 0; }
 .manual-message { margin: 10px 0 0; color: var(--good-ink); }
 .manual-message:empty { display: none; }
 .manual-message.warn-text { color: var(--warn-ink); }
