@@ -470,24 +470,85 @@
     return host;
   }
 
-  // ---- 머리말, 최근 추첨 ----------------------------------------------------
+  // ---- 머리말, 당첨번호 조회 --------------------------------------------------
   function renderHeader() {
     $("#data-note").textContent = `${last.round}회(${last.date})까지의 당첨 결과 ${nf.format(draws.length)}회차 기준`;
-
-    const prize = last.firstWinners > 0
-      ? `1등 ${nf.format(last.firstWinners)}명, 1인당 ${formatWon(last.amounts[0])}`
-      : "1등 당첨자 없음";
-    mount($("#latest"), h("div", { class: "latest-head" },
-        h("strong", { text: `${last.round}회 당첨번호` }),
-        h("span", { class: "muted small", text: `${formatDate(parseDate(last.date))} 추첨` })),
-      ballRow(last.numbers, last.bonus),
-      h("p", { class: "latest-prize", text: prize }));
 
     // 다음 추첨일이 하루 넘게 지났는데 데이터가 그대로면 갱신이 필요하다는 뜻이다.
     if (Date.now() > nextDrawDate.getTime() + 86400000 * 1.5) {
       $("#latest").before(h("div", { class: "notice", role: "status",
         text: `${nextRound}회 추첨일이 지났지만 결과가 아직 반영되지 않았습니다. 데이터를 갱신해 주세요.` }));
     }
+    renderDrawLookup();
+  }
+
+  /**
+   * 당첨번호 카드. 처음에는 최근 회차를 보여 주고, 회차를 고르거나 입력하면 그 회차로 바뀐다.
+   * 조작 버튼의 포커스와 '등수별 당첨금'의 펼침 상태가 유지되도록, 틀은 한 번만 만들고 내용만 갈아 끼운다.
+   */
+  function renderDrawLookup() {
+    const first = draws[0];
+    let current = last;
+
+    const title = h("strong");
+    const date = h("span", { class: "muted small" });
+    const balls = h("div");
+    const prize = h("p", { class: "latest-prize" });
+    const prizeTable = h("div");
+    const error = h("p", { class: "notice error", role: "alert", hidden: true });
+
+    const select = h("select", { class: "field", "aria-label": "회차 선택", onchange: () => show(select.value) },
+      draws.slice().reverse().map((d) => h("option", { value: d.round, text: `${d.round}회 · ${d.date}` })));
+    const prev = h("button", { class: "btn icon", type: "button", "aria-label": "이전 회차", title: "이전 회차",
+      onclick: () => show(current.round - 1) }, "‹");
+    const next = h("button", { class: "btn icon", type: "button", "aria-label": "다음 회차", title: "다음 회차",
+      onclick: () => show(current.round + 1) }, "›");
+    const latest = h("button", { class: "btn", type: "button", onclick: () => show(last.round) }, "최신");
+    const input = h("input", { class: "field", type: "number", inputmode: "numeric", min: first.round, max: last.round,
+      placeholder: "회차 입력", "aria-label": "회차 입력" });
+
+    function show(value) {
+      const text = String(value).trim();
+      const draw = /^\d+$/.test(text) ? byRound.get(Number(text)) : null;
+      if (!draw) {
+        error.textContent = `${first.round}회부터 ${last.round}회까지의 회차를 입력해 주세요.`;
+        error.hidden = false;
+        return;
+      }
+      current = draw;
+      error.hidden = true;
+      input.value = "";
+      const drawn = parseDate(draw.date);
+      title.textContent = `${draw.round}회 당첨번호`;
+      date.textContent = `${drawn.getFullYear()}년 ${formatDate(drawn)} 추첨`;
+      mount(balls, ballRow(draw.numbers, draw.bonus));
+      prize.textContent = draw.firstWinners > 0
+        ? `1등 ${nf.format(draw.firstWinners)}명, 1인당 ${formatWon(draw.amounts[0])}`
+        : "1등 당첨자 없음";
+      mount(prizeTable, table(["등수", "1인당 당첨금"], draw.amounts.map((amount, i) =>
+        [`${i + 1}등`, amount > 0 ? `${nf.format(amount)}원` : "당첨자 없음"])));
+      select.value = draw.round;
+      prev.disabled = draw === first;
+      next.disabled = draw === last;
+      latest.disabled = draw === last;
+    }
+
+    mount($("#latest"),
+      h("div", { class: "latest-head" }, title, date),
+      balls,
+      prize,
+      h("details", null, h("summary", { text: "등수별 당첨금" }), prizeTable),
+      h("div", { class: "draw-nav" },
+        h("div", { class: "draw-step" }, prev, select, next),
+        latest,
+        h("form", { class: "draw-search", novalidate: true,
+          onsubmit(event) {
+            event.preventDefault();
+            show(input.value);
+          } },
+          input, h("button", { class: "btn", type: "submit" }, "조회"))),
+      error);
+    show(last.round);
   }
 
   // ---- 번호 뽑기 ------------------------------------------------------------
