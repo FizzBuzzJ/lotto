@@ -229,11 +229,16 @@
   //   weights: 번호별로 뽑힐 가중치(인덱스 = 번호). 0이면 그 번호는 뽑히지 않는다.
   //   accept:  만들어진 조합을 받아들일지 정한다.
   //   select:  넉넉히 만든 후보 중에서 최종 조합을 고른다. (poolSize개의 후보를 받는다)
+  // 역대 1등 당첨번호 (여섯 개가 모두 같은 조합을 찾을 때 쓴다)
+  const pastTickets = draws.map((d) => d.numbers.slice().sort((a, b) => a - b));
+  const pastKeys = new Set(pastTickets.map((t) => keyOf(t)));
+
   const strategyParts = {
     random: {},
     hot: { weights: (params) => frequency(draws.slice(-params.window)).map((c) => c + 1) },
     cold: { weights: (params) => gaps(draws).map((g) => Math.min(g, params.cap) + 1) },
     exclude_last: { weights: () => [0].concat(ALL_NUMBERS.map((n) => (last.numbers.includes(n) ? 0 : 1))) },
+    exclude_past: { accept: (t) => !pastKeys.has(keyOf(t)), past: true },
     balanced: { accept: acceptBalanced, maxRun: 2, balanced: true },
     unpopular: {
       poolSize: (count, params) => Math.max(params.candidates, count * 10),
@@ -314,13 +319,18 @@
     const balanced = parts.some((part) => part.balanced);
     const mustUse = [false].concat(ALL_NUMBERS.map((n) => fixed.includes(n)));
     const canUse = [false].concat(ALL_NUMBERS.map((n) => weights[n] > 0 || mustUse[n]));
+    // 역대 당첨번호 제외: 다른 조건을 모두 지키는 조합 중에서 역대 당첨번호와 같은 것만큼 더 줄어든다.
+    const pastHits = !parts.some((part) => part.past) ? 0 : pastKeys.size && pastTickets.filter((t, i) =>
+      pastTickets.findIndex((u) => keyOf(u) === keyOf(t)) === i // 같은 조합이 두 번 나왔으면 한 번만 센다
+      && fixed.every((n) => t.includes(n)) && t.every((n) => canUse[n])
+      && parts.every((part) => part.past || !part.accept || part.accept(t))).length;
     return {
-      parts, weights, numbers, need, balanced,
+      parts, weights, numbers, need, balanced, pastHits,
       runLimit: Math.min(7, ...parts.filter((part) => !part.balanced).map((part) => (part.maxRun || 6) + 1)), // 연속 몇 자리부터 빼는가 (7 = 안 뺌)
       excluded: ALL_NUMBERS.filter((n) => weights[n] === 0 && !fixed.includes(n)),
       overridden: fixed.filter((n) => weights[n] === 0), // 제외 조건에 걸리지만 지정해서 들어가는 번호
       raw: numbers.length >= need ? Math.round(comb(numbers.length, need)) : 0, // 거르기 전의 조합 수
-      total: countCombos(canUse, mustUse, maxRun, balanced), // 조건을 모두 지키는 조합 수
+      total: countCombos(canUse, mustUse, maxRun, balanced) - pastHits, // 조건을 모두 지키는 조합 수
     };
   }
 
@@ -752,7 +762,7 @@
     // 100%에 아주 가까운 값이 100.0%로 뭉개지지 않게 자릿수를 늘린다.
     if (v > 99.9 && v < 100) return `${v.toFixed(Math.min(8, 1 - Math.floor(Math.log10(100 - v))))}%`;
     if (v >= 10) return `${v.toFixed(1)}%`;
-    if (v >= 0.01) return `${v.toFixed(2)}%`;
+    if (v >= 1) return `${v.toFixed(2)}%`;
     return `${v.toFixed(1 - Math.floor(Math.log10(v)))}%`;
   }
 
@@ -778,6 +788,7 @@
         space.excluded.length ? `제외한 번호 ${space.excluded.length}개는 하나도 안 나옴` : "",
         space.runLimit <= 6 ? `연속 ${space.runLimit}자리 이상이 없음` : "",
         space.balanced ? "균형 조합의 조건에 맞음" : "",
+        space.pastHits ? `역대 당첨번호와 같은 조합(${nf.format(space.pastHits)}개)이 아님` : "",
       ].filter(Boolean).join(", ");
       split = [
         stats([
@@ -822,7 +833,7 @@
       const { range, run } = s.params || {};
       if (range) return `${range[0]}~${range[1]}`;
       if (run) return `${run}자리`;
-      return s.name === "exclude_last" ? "전회차 번호" : s.label;
+      return { exclude_last: "전회차 번호", exclude_past: "역대 당첨번호" }[s.name] || s.label;
     };
     const output = h("output");
     const odds = h("div", { class: "odds" });
@@ -1459,7 +1470,7 @@
           beyondLimit.length
             ? h("p", { style: "margin:4px 0 0", text: "다만 이것은 과거에 그 번호들이 평균보다 많이 또는 적게 나왔다는 기록입니다. 추첨은 매번 독립이라, 다음 회차에도 그럴 것이라는 근거는 되지 않습니다." })
             : beyond2.length
-              ? h("p", { style: "margin:4px 0 0", text: `${beyond2.map(labelOf).join(", ")}은(는) ±2를 넘었지만 올린 기준 안에 있어, 우연히 나올 수 있는 차이입니다.` })
+              ? h("p", { style: "margin:4px 0 0", text: `${beyond2.map(labelOf).join(", ")} 전략은 ±2를 넘었지만 올린 기준 안에 있어, 우연히 나올 수 있는 차이입니다.` })
               : null,
           h("p", { style: "margin:4px 0 0", text: "환수율은 1~3등이 한 번이라도 걸리면 크게 튀므로 전략을 비교하는 데는 맞지 않습니다. 1~3등이 없으면 4·5등 몫인 18% 안팎이 정상입니다." }))));
   }

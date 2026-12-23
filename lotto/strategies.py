@@ -190,6 +190,24 @@ class ExcludeLastStrategy(Strategy):
         return weights
 
 
+class ExcludePastStrategy(Strategy):
+    """역대 1등 당첨번호와 여섯 개가 모두 같은 조합을 뺀다. (보너스 번호는 따지지 않는다)"""
+
+    name = "exclude_past"
+    label = "역대 당첨번호 제외"
+    description = "역대 1등 당첨번호와 똑같은 조합을 빼고 뽑음"
+    group = "exclude"
+
+    def __init__(self):
+        self._past: set[Ticket] = set()
+
+    def prepare(self, history):
+        self._past = {tuple(sorted(draw.numbers)) for draw in history}
+
+    def accept(self, ticket):
+        return tuple(ticket) not in self._past
+
+
 class ExcludeRangeStrategy(Strategy):
     """low~high 번호를 빼고 뽑는다."""
 
@@ -319,7 +337,7 @@ class CombinedStrategy(Strategy):
 def make_strategies() -> dict[str, Strategy]:
     """전략 이름 -> 새 전략 객체. 전략을 추가하면 여기에 등록한다."""
     items = [RandomStrategy(), HotStrategy(), ColdStrategy(), BalancedStrategy(), UnpopularStrategy(),
-             ExcludeLastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
+             ExcludeLastStrategy(), ExcludePastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
              ExcludeRangeStrategy(20, 29), ExcludeRangeStrategy(30, 39), ExcludeRangeStrategy(40, 45),
              *(ExcludeRunStrategy(length) for length in range(2, 7))]
     return {s.name: s for s in items}
