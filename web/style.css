@@ -186,6 +186,7 @@ button { font: inherit; }
 .chip-radio input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 같은 폭으로 한 줄에 늘어놓는 칩 (연속 번호 제외) */
 .chips.even { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 420px; }
+.chips.even.seven { grid-template-columns: repeat(7, minmax(0, 1fr)); } /* 홀짝 비율 */
 .chips.even .chip-radio span { display: flex; justify-content: center; padding-left: 0; padding-right: 0; white-space: nowrap; }
 /* ---- 번호 지정, 당첨 확률 ---- */
 .fixed-box { margin: 0 0 12px; }

@@ -65,8 +65,9 @@ class Strategy:
     name = ""  # 명령줄과 코드에서 쓰는 이름
     label = ""  # 화면에 보여 줄 이름
     description = ""
-    group = "pick"  # 화면에서 묶어 보여 줄 종류. pick: 뽑는 방식, exclude: 번호 제외, run: 연속 번호 제외
+    group = "pick"  # 화면에서 묶어 보여 줄 종류. pick: 뽑는 방식, exclude: 번호 제외, run: 연속 번호 제외, parity: 홀짝 비율
     selects = False  # 후보 중에서 최종 조합을 고르는 전략이면 True
+    odd: Optional[int] = None  # 조합의 홀수 개수를 정해 두는 전략이면 그 개수
 
     def params(self) -> dict:
         """웹앱이 같은 방식으로 번호를 만들 때 필요한 설정값."""
@@ -120,18 +121,36 @@ def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rn
     if need < 0 or len(pool) < need:
         return []
 
+    # 홀짝 비율을 정한 전략이 있으면, 뽑은 뒤 거르지 않고 홀수와 짝수를 필요한 개수만큼 따로 뽑는다.
+    # (비율을 서로 다르게 둘 이상 주면 accept에서 모두 걸러져 조합이 나오지 않는다)
+    odd_need = next((part.odd for part in parts if part.odd is not None), None)
+    odd_want = 0 if odd_need is None else odd_need - sum(n % 2 for n in fixed)  # 남은 자리에 넣을 홀수 개수
+
+    def ways(numbers: Sequence[int]) -> int:
+        """numbers로 남은 자리를 채우는 경우의 수 (accept로 거르기 전)."""
+        if odd_need is None:
+            return math.comb(len(numbers), need)
+        if not 0 <= odd_want <= need:
+            return 0
+        odds = sum(n % 2 for n in numbers)
+        return math.comb(odds, odd_want) * math.comb(len(numbers) - odds, need - odd_want)
+
+    def draw(numbers: Sequence[int]) -> list[int]:
+        if odd_need is None:
+            return _weighted_pick(numbers, weights, need, rng)
+        return (_weighted_pick([n for n in numbers if n % 2], weights, odd_want, rng)
+                + _weighted_pick([n for n in numbers if not n % 2], weights, need - odd_want, rng))
+
     def candidates(numbers: Sequence[int], want: int, tries: int, fits=None) -> list[Ticket]:
         """numbers에서 뽑아 조건(과 fits)에 맞는 서로 다른 조합을 want개까지 모은다."""
-        if len(numbers) < need:
-            return []
-        limit = math.comb(len(numbers), need)  # 거르기 전에 만들 수 있는 조합 수
+        limit = ways(numbers)  # 거르기 전에 만들 수 있는 조합 수
         found: list[Ticket] = []
         seen: set[Ticket] = set()
         # 조건이 좁으면 맞는 조합이 want보다 적을 수 있으므로, 시도 횟수에 한도를 둔다.
         for _ in range(tries):
             if len(found) >= want or len(seen) >= limit:
                 break
-            ticket = tuple(sorted(fixed + _weighted_pick(numbers, weights, need, rng)))
+            ticket = tuple(sorted(fixed + draw(numbers)))
             if ticket in seen:
                 continue
             seen.add(ticket)
@@ -140,7 +159,7 @@ def _generate(parts: Sequence[Strategy], history: Sequence[Draw], count: int, rn
         return found
 
     def collect(target: int) -> list[Ticket]:
-        target = min(target, math.comb(len(pool), need))
+        target = min(target, ways(pool))
         return candidates(pool, target, 5000 + target * 50)
 
     selector = next((part for part in parts if part.selects), None)
@@ -295,6 +314,24 @@ class ExcludeRunStrategy(Strategy):
         return stats.longest_run(ticket) < self.length
 
 
+class OddCountStrategy(Strategy):
+    """홀수가 정확히 odd개(짝수는 6 - odd개)인 조합만 뽑는다. 지정한 번호도 개수에 넣는다."""
+
+    group = "parity"
+
+    def __init__(self, odd: int):
+        self.odd = odd
+        self.name = f"odd_{odd}"
+        self.label = f"홀{odd} 짝{6 - odd}"
+        self.description = f"홀수 {odd}개, 짝수 {6 - odd}개인 조합만 뽑음"
+
+    def params(self):
+        return {"odd": self.odd}
+
+    def accept(self, ticket):
+        return stats.odd_count(ticket) == self.odd
+
+
 class BalancedStrategy(Strategy):
     name = "balanced"
     label = "균형 조합"
@@ -389,7 +426,8 @@ def make_strategies() -> dict[str, Strategy]:
     items = [RandomStrategy(), HotStrategy(), ColdStrategy(), BalancedStrategy(), UnpopularStrategy(),
              ExcludePastStrategy(), ExcludeRangeStrategy(1, 9), ExcludeRangeStrategy(10, 19),
              ExcludeRangeStrategy(20, 29), ExcludeRangeStrategy(30, 39), ExcludeRangeStrategy(40, 45),
-             *(ExcludeRunStrategy(length) for length in range(2, 7))]
+             *(ExcludeRunStrategy(length) for length in range(2, 7)),
+             *(OddCountStrategy(odd) for odd in range(6, -1, -1))]
     return {s.name: s for s in items}
 
 
