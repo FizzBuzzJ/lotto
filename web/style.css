@@ -188,7 +188,14 @@ button { font: inherit; }
 .chips.even { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 420px; }
 .chips.even.seven { grid-template-columns: repeat(7, minmax(0, 1fr)); } /* 홀짝 비율 */
 .chips.even .chip-radio span { display: flex; justify-content: center; padding-left: 0; padding-right: 0; white-space: nowrap; }
+/* 좁은 화면에서는 숨기는 글자 (.chip-radio span 규칙에 걸리지 않게 span이 아닌 i를 쓴다).
+   칩은 flex라서 조각마다 앞뒤 공백이 사라지므로, 조각들을 .plain 하나로 감싸서 넣는다. */
+.plain, .wide-only, .mid-only { font-style: normal; }
 /* ---- 번호 지정, 당첨 확률 ---- */
+/* 번호 지정(접어 둠)과 겹침 옵션을 한 줄에 둔다. 펼치면 번호판이 줄을 다 쓰고 옵션은 아래로 내려간다. */
+.fixed-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; margin: 0 0 12px; }
+.fixed-row .fixed-box, .fixed-row .spread-option { margin: 0; }
+.fixed-row .fixed-box[open] { flex-basis: 100%; }
 .fixed-box { margin: 0 0 12px; }
 .fixed-box > summary { font-size: 14px; color: var(--text); font-weight: 600; }
 .fixed-box > p { margin: 8px 0 10px; }
@@ -332,4 +339,19 @@ details .table-wrap { max-height: 280px; overflow-y: auto; margin-top: 8px; }
   .balls { gap: 5px; }
   .tabs button { font-size: 13.5px; }
   .chip-radio span { padding: 6px 11px; font-size: 13.5px; }
+  /* 번호 뽑기 화면의 스크롤을 줄인다: 덧붙임 글자를 숨기고, 묶음 사이 간격을 좁힌다. */
+  .wide-only { display: none; }
+  .strategies { margin-bottom: 9px; }
+  .strategies legend { margin-bottom: 3px; }
+  .fixed-row { margin-bottom: 10px; }
+  .odds { margin-bottom: 12px; }
+}
+/* 번호 제외 칩 6개를 한 줄에 놓는다. 남는 폭은 칩마다 똑같이 나눠 준다. 이보다 좁은 화면에서는 두 줄로 넘긴다. */
+@media (min-width: 350px) and (max-width: 420px) {
+  .chips.one-row { flex-wrap: nowrap; gap: 4px; }
+  .chips.one-row .chip-radio { flex: 1 1 auto; }
+  .chips.one-row .chip-radio span { display: flex; justify-content: center; padding-left: 0; padding-right: 0; white-space: nowrap; font-size: 13px; }
+}
+@media (max-width: 369px) {
+  .mid-only { display: none; }
 }

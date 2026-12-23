@@ -920,13 +920,17 @@
     const parityChoices = known.filter((s) => s.group === "parity");
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
+    // 좁은 화면에서는 숨기는 글자 (칩과 설명이 한 줄에 들어가게)
+    const wideOnly = (text) => h("i", { class: "wide-only", text });
     // 칩에 쓰는 짧은 이름. 묶음 제목이 "제외"를 말해 주므로 범위나 자릿수만 적는다.
     const chipLabel = (s) => {
       const { range, run, odd } = s.params || {};
       if (range) return `${range[0]}~${range[1]}`;
       if (run) return `${run}자리`;
       if (odd !== undefined) return `${odd}:${6 - odd}`;
-      return s.name === "exclude_past" ? "역대 당첨번호" : s.label;
+      // 화면이 좁아질수록 "역대 당첨번호" → "역대 당첨" → "역대"로 줄인다.
+      return s.name === "exclude_past"
+        ? h("i", { class: "plain" }, "역대", h("i", { class: "mid-only", text: " 당첨" }), wideOnly("번호")) : s.label;
     };
     const output = h("output");
     const odds = h("div", { class: "odds" });
@@ -956,7 +960,9 @@
       output.textContent = `${pickState.count}게임`;
       // 뽑는 방식을 하나만(또는 안) 골랐을 때만 그 설명을 보여 준다.
       description.hidden = pickState.picks.length !== 1;
-      description.textContent = description.hidden ? "" : strategyInfo.get(pickState.picks[0]).description;
+      // 괄호 안의 덧붙임은 넓은 화면에서만 보여 준다.
+      const [, lead, aside] = /^(.*?)( \(.*\))?$/.exec(description.hidden ? "" : strategyInfo.get(pickState.picks[0]).description);
+      mount(description, lead, aside ? wideOnly(aside) : null);
       fixedSummary.textContent = fixed.length ? fixed.join(", ") : "없음";
       fixedNote.textContent = space.overridden.length
         ? `${space.overridden.join(", ")}번은 제외 조건에 걸리지만, 지정한 번호라서 조합에 들어갑니다.`
@@ -1019,24 +1025,26 @@
           description),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "번호 제외 (여러 개 가능)" }),
-          chips(excludeChoices)),
+          chips(excludeChoices, "one-row")),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "연속 번호 제외 (몇 자리 이상부터, 하나만)" }),
           chips(runChoices, "even")),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "홀짝 비율 (홀수:짝수, 하나만)" }),
           chips(parityChoices, "even seven")),
-        h("details", { class: "fixed-box" },
-          h("summary", null, "번호 지정: ", fixedSummary),
-          h("p", { class: "small muted", text: "고른 번호는 모든 게임에 들어가고, 나머지 자리만 위 조건대로 뽑습니다. 5개까지 지정할 수 있습니다." }),
-          grid.el,
-          fixedNote,
-          h("div", { class: "actions", style: "margin-top:10px" }, clearFixed)),
+        // 번호 지정(접어 둠)과 겹침 옵션은 한 줄에 둔다. 번호 지정을 펼치면 옵션은 그 아래로 내려간다.
+        h("div", { class: "fixed-row" },
+          h("details", { class: "fixed-box" },
+            h("summary", null, "번호 지정: ", fixedSummary),
+            h("p", { class: "small muted", text: "고른 번호는 모든 게임에 들어가고, 나머지 자리만 위 조건대로 뽑습니다. 5개까지 지정할 수 있습니다." }),
+            grid.el,
+            fixedNote,
+            h("div", { class: "actions", style: "margin-top:10px" }, clearFixed)),
+          h("div", { class: "chips spread-option" },
+            h("label", { class: "chip-radio",
+              title: "여러 게임을 뽑을 때 서로 다른 번호를 쓰게 합니다. 1등 확률은 같고, 한 게임이라도 당첨될 확률이 조금 오릅니다." },
+              spreadBox, h("span", null, h("i", { class: "plain" }, "게임끼리 ", wideOnly("번호 "), "안 겹치게"))))),
         odds,
-        h("div", { class: "chips spread-option" },
-          h("label", { class: "chip-radio",
-            title: "여러 게임을 뽑을 때 서로 다른 번호를 쓰게 합니다. 1등 확률은 같고, 한 게임이라도 당첨될 확률이 조금 오릅니다." },
-            spreadBox, h("span", null, "게임끼리 번호 안 겹치게"))),
         h("div", { class: "actions" },
           h("div", { class: "stepper" },
             h("button", { type: "button", "aria-label": "게임 수 줄이기", onclick: () => setCount(-1) }, "−"),
