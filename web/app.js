@@ -942,10 +942,19 @@
       return range ? draws.filter((d) => d.numbers.some((n) => n >= range[0] && n <= range[1])).length : repeatedDraws;
     };
     /** 칩 바로 아래에 붙이는 작은 숫자: 역대 회차 중 그 칩에 해당하는 회차의 비율 */
-    const historyNote = (count) => {
-      const share = count / draws.length;
-      return h("small", { title: `역대 ${nf.format(draws.length)}회 중 ${nf.format(count)}회`,
-        text: !count ? "0%" : share < 0.001 ? percentText(share) : `${(share * 100).toFixed(1)}%` });
+    const shareText = (share) => (!share ? "0%" : share < 0.001 ? percentText(share) : `${(share * 100).toFixed(1)}%`);
+    // 뽑는 방식은 '조건에 맞은 회차'가 없으므로, 역대 회차에 그 방식으로 뽑아 본 검증 결과에서
+    // 5등 이상에 당첨된 게임의 비율을 보여 준다. 무작위의 이론값과 견줄 수 있게 묶음 제목에 함께 적는다.
+    const bt = DATA.backtest;
+    const pickHistory = (s) => {
+      const result = bt.results.find((r) => r.name === s.name);
+      return result ? { count: sum(result.ranks), total: bt.games, unit: "게임", scope: "역대 검증" } : null;
+    };
+    const randomShare = sum(bt.expectedRanks) / bt.games;
+    const historyNote = (found) => {
+      if (found === null) return null;
+      const { count, total = draws.length, unit = "회", scope = "역대" } = typeof found === "number" ? { count: found } : found;
+      return h("small", { title: `${scope} ${nf.format(total)}${unit} 중 ${nf.format(count)}${unit}`, text: shareText(count / total) });
     };
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
@@ -1055,8 +1064,9 @@
           h("h2", { text: `${nextRound}회 번호 뽑기` }),
           h("span", { class: "small muted", text: `${formatDate(nextDrawDate)} 추첨` })),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "뽑는 방식 (여러 개 가능, 안 고르면 무작위)" }),
-          chips(pickChoices, "one-row"),
+          h("legend", { class: "small muted" }, "뽑는 방식 (", wideOnly("여러 개 가능, 안 고르면 무작위 · "), "아래", wideOnly(" 숫자"), "는 ",
+            wideOnly("역대 검증의 "), `5등 이상 당첨률, 무작위 ${shareText(randomShare)})`),
+          chips(pickChoices, "one-row", pickHistory),
           description),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted" }, "번호 제외 (", wideOnly("여러 개 가능 · "),
