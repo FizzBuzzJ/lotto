@@ -26,9 +26,24 @@ python -m lotto backtest      # 전략별 과거 성적을 무작위와 비교
 
 `web/` 폴더가 브라우저에서 쓰는 화면입니다. 번호 뽑기, 저장한 번호 자동 채점, 통계, 전략 검증을 볼 수 있고 PC와 폰 화면에 모두 맞춰집니다.
 
-- **여는 법**: `web/index.html`을 더블클릭하면 됩니다. 서버가 필요 없습니다.
-- **데이터 갱신**: `python -m lotto update`가 새 회차를 받으면서 `web/data.js`도 다시 만듭니다. 이 파일에 당첨 결과와 인기도 추정, 백테스트 결과가 들어 있습니다.
-- **저장한 번호**: 브라우저에만 보관되어 기기끼리 공유되지 않습니다.
+- **주소**: <https://fizzbuzzj.github.io/lotto/> (GitHub Pages). `main`에 푸시하면 `.github/workflows/deploy.yml`이 `web/`을 배포합니다.
+- **PC에서 바로 열기**: `web/index.html`을 더블클릭해도 됩니다. 이 방식에서는 기기 간 동기화가 동작하지 않습니다.
+- **데이터 갱신**: 같은 워크플로가 매주 토요일 21:30과 일요일 09:00(한국 시간)에 `python -m lotto update`를 실행해 새 회차를 커밋하고 다시 배포합니다. PC에서 코드를 고치기 전에 `git pull`로 그 커밋을 먼저 받으세요. `web/data.js`에 당첨 결과와 인기도 추정, 백테스트 결과가 들어 있습니다.
+- **저장한 번호**: 기본은 브라우저(localStorage)에만 보관됩니다. **내 번호** 탭에서 Google 계정으로 로그인하면 계정에 저장되어 모든 기기에서 같이 보입니다.
+
+### 기기 간 동기화 (Firebase)
+
+로그인한 동안에는 계정에 있는 목록이 기준이고, 각 기기의 저장분은 그 사본입니다. 처음 로그인할 때 그 기기에만 있던 번호가 계정으로 올라가 합쳐집니다. 로그아웃해도 번호는 그 기기에 남습니다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `web/firebase-config.js` | 연결할 Firebase 프로젝트. `null`로 두면 동기화가 꺼짐 |
+| `web/sync.js` | 로그인과 Firestore 동기화. 번호는 `users/{계정}/tickets/{회차-번호}`에 저장 |
+| `firestore.rules` | 본인 계정의 번호만 읽고 쓰게 하는 보안 규칙 |
+
+`firebase-config.js`의 값은 프로젝트를 가리키는 식별값이라 공개 저장소에 있어도 됩니다. 접근을 막는 것은 `firestore.rules`입니다. 이 파일은 자동으로 적용되지 않으므로, 고치면 Firebase 콘솔 → Firestore Database → 규칙에 붙여 넣고 게시해야 합니다.
+
+다른 주소에서 웹앱을 쓰려면 Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 그 주소를 추가해야 로그인이 됩니다.
 
 번호 생성 규칙은 `lotto/strategies.py`(Python)와 `web/app.js`(브라우저) 양쪽에 있습니다. 전략을 고치면 두 곳을 함께 고쳐야 합니다.
 
@@ -53,4 +68,6 @@ python -m lotto backtest      # 전략별 과거 성적을 무작위와 비교
 | `lotto/backtest.py` | 전략을 과거 회차에 적용해 채점 |
 | `lotto/cli.py` | 명령줄 인터페이스 |
 | `lotto/export.py` | 웹앱용 데이터 `web/data.js` 생성 |
-| `web/` | 웹앱 (`index.html`, `style.css`, `app.js`, 생성되는 `data.js`) |
+| `web/` | 웹앱 (`index.html`, `style.css`, `app.js`, `sync.js`, `firebase-config.js`, 생성되는 `data.js`) |
+| `firestore.rules` | 동기화 저장소의 보안 규칙 |
+| `.github/workflows/deploy.yml` | 매주 당첨 결과 갱신과 GitHub Pages 배포 |

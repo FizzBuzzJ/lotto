@@ -269,10 +269,15 @@
     return 0;
   }
 
-  // ---- 저장한 번호 (이 브라우저에만 보관) -----------------------------------
+  // ---- 저장한 번호 -----------------------------------------------------------
+  // 기본은 이 브라우저(localStorage)에만 보관한다. 로그인하면 sync.js가 아래 LottoStore를
+  // 통해 변경을 계정에 올리고, 다른 기기의 변경을 받아 온다.
   const STORAGE_KEY = "lotto645.saved.v1";
+  const sameTicket = (a, round, numbers) => a.round === round && keyOf(a.numbers) === keyOf(numbers);
   const store = {
     items: [],
+    listeners: new Set(),
+    syncState: "off", // off: 동기화 미설정, signed-out: 로그인 전, signed-in: 동기화 중
     load() {
       try {
         const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
@@ -288,23 +293,56 @@
         // 저장소를 쓸 수 없는 환경(사생활 보호 모드 등)에서는 화면에만 유지된다.
       }
     },
+    /** 이 기기에서 사용자가 직접 바꾼 내용을 알린다. (다른 기기에서 받아 온 변경은 알리지 않는다) */
+    emit(change) {
+      for (const listener of this.listeners) listener(change);
+    },
     has(round, numbers) {
-      return this.items.some((x) => x.round === round && keyOf(x.numbers) === keyOf(numbers));
+      return this.items.some((x) => sameTicket(x, round, numbers));
     },
     toggle(round, numbers, strategy) {
-      if (this.has(round, numbers)) {
-        this.items = this.items.filter((x) => !(x.round === round && keyOf(x.numbers) === keyOf(numbers)));
+      const existing = this.items.find((x) => sameTicket(x, round, numbers));
+      if (existing) {
+        this.items = this.items.filter((x) => x !== existing);
+        this.persist();
+        this.emit({ added: [], removed: [existing] });
       } else {
-        this.items.push({ round, numbers, strategy, savedAt: Date.now() });
+        const item = { round, numbers, strategy: strategy || "", savedAt: Date.now() };
+        this.items.push(item);
+        this.persist();
+        this.emit({ added: [item], removed: [] });
       }
-      this.persist();
     },
     removeRound(round) {
+      const removed = this.items.filter((x) => x.round === round);
       this.items = this.items.filter((x) => x.round !== round);
       this.persist();
+      this.emit({ added: [], removed });
     },
   };
   store.load();
+
+  // sync.js가 쓰는 창구
+  window.LottoStore = {
+    items: () => store.items.map((x) => ({ ...x, numbers: x.numbers.slice() })),
+    subscribe(listener) {
+      store.listeners.add(listener);
+      return () => store.listeners.delete(listener);
+    },
+    /** 계정에서 받아 온 목록으로 통째로 바꾼다. */
+    replaceAll(items) {
+      store.items = items
+        .filter((x) => x && Array.isArray(x.numbers) && x.numbers.length === 6 && x.round)
+        .sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+      store.persist();
+      renderSaved();
+      renderPickResults();
+    },
+    setSyncState(state) {
+      store.syncState = state;
+      renderSaved();
+    },
+  };
 
   // ---- 공통 화면 조각 -------------------------------------------------------
   function ball(number, extraClass) {
@@ -578,7 +616,7 @@
   }
 
   function renderSaved() {
-    const panel = $("#panel-saved");
+    const panel = $("#saved-list");
     if (!store.items.length) {
       mount(panel, h("div", { class: "card empty" },
         h("p", { text: "저장한 번호가 없습니다." }),
@@ -608,7 +646,11 @@
             : h("p", { class: "sub", text: round === nextRound ? `${formatDate(nextDrawDate)} 추첨 예정` : "추첨 결과가 아직 반영되지 않았습니다" }),
           items.map((item) => savedTicketRow(item, draw)));
       }),
-      h("p", { class: "muted small", text: "저장한 번호는 이 기기의 이 브라우저에만 보관됩니다. 다른 기기와는 공유되지 않습니다." }));
+      h("p", { class: "muted small", text: {
+        "off": "저장한 번호는 이 기기의 이 브라우저에만 보관됩니다. 다른 기기와는 공유되지 않습니다.",
+        "signed-out": "저장한 번호는 지금 이 기기에만 보관됩니다. 위에서 로그인하면 다른 기기와 공유됩니다.",
+        "signed-in": "저장한 번호는 로그인한 계정에 보관되어, 같은 계정으로 로그인한 모든 기기에서 보입니다.",
+      }[store.syncState] }));
   }
 
   // ---- 통계 -----------------------------------------------------------------

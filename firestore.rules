@@ -1,0 +1,19 @@
+rules_version = '2';
+
+// 저장한 로또 번호: 로그인한 본인만 자기 번호를 읽고 쓸 수 있다.
+// 이 파일은 자동으로 적용되지 않는다. 고치면 Firebase 콘솔 → Firestore → 규칙 탭에 붙여 넣고 게시해야 한다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/tickets/{ticketId} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['round', 'numbers', 'strategy', 'savedAt'])
+        && request.resource.data.round is int
+        && request.resource.data.numbers is list
+        && request.resource.data.numbers.size() == 6
+        && request.resource.data.strategy is string
+        && request.resource.data.savedAt is number;
+    }
+    // 그 밖의 모든 경로는 접근 금지 (규칙에 없으면 기본이 거부)
+  }
+}
