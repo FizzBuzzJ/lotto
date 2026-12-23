@@ -745,8 +745,9 @@
     mount($("#latest"),
       h("div", { class: "latest-head" }, title, date),
       balls,
-      prize,
-      h("details", null, h("summary", { text: "등수별 당첨금" }), prizeTable),
+      // 당첨금 한 줄과 접어 둔 표를 한 줄에 둔다. 표를 펼치면 아래 줄을 다 쓴다.
+      h("div", { class: "latest-row" }, prize,
+        h("details", null, h("summary", { text: "등수별 당첨금" }), prizeTable)),
       h("div", { class: "draw-nav" },
         h("div", { class: "draw-step" }, prev, select, next),
         latest,
@@ -947,8 +948,12 @@
       if (run) return `${run}자리`;
       if (odd !== undefined) return `${odd}:${6 - odd}`;
       // 화면이 좁아질수록 "역대 당첨번호" → "역대 당첨" → "역대"로 줄인다.
-      return s.name === "exclude_past"
-        ? h("i", { class: "plain" }, "역대", h("i", { class: "mid-only", text: " 당첨" }), wideOnly("번호")) : s.label;
+      if (s.name === "exclude_past") {
+        return h("i", { class: "plain" }, "역대", h("i", { class: "mid-only", text: " 당첨" }), wideOnly("번호"));
+      }
+      // 뽑는 방식: 좁은 화면에서는 앞의 "최근 "과 뒤의 " 조합"/" 번호"를 숨겨 칩 네 개를 한 줄에 놓는다.
+      const [, lead, core, tail] = /^(최근 )?(.+?)( 조합| 번호)?$/.exec(s.label);
+      return h("i", { class: "plain" }, lead ? wideOnly(lead) : null, core, tail ? wideOnly(tail) : null);
     };
     const output = h("output");
     const odds = h("div", { class: "odds" });
@@ -1041,7 +1046,7 @@
           h("span", { class: "small muted", text: `${formatDate(nextDrawDate)} 추첨` })),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "뽑는 방식 (여러 개 가능, 안 고르면 무작위)" }),
-          chips(pickChoices),
+          chips(pickChoices, "one-row"),
           description),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted" }, "번호 제외 (", wideOnly("여러 개 가능 · "),

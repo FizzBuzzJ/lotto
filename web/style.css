@@ -113,7 +113,11 @@ p { margin: 0 0 8px; }
 /* ---- 최근 추첨 ---- */
 .latest-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .latest-head strong { font-size: 16px; }
-.latest-prize { margin: 10px 0 0; font-size: 13px; color: var(--text-2); }
+.latest-prize { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 당첨금 한 줄과 접어 둔 등수별 표를 한 줄에 둔다. 표를 펼치면 아래 줄을 다 쓴다. */
+.latest-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 10px; }
+.latest-row details { margin: 0; }
+.latest-row details[open] { flex-basis: 100%; }
 
 /* ---- 당첨번호 조회 ---- */
 .draw-nav {
@@ -347,7 +351,22 @@ details .table-wrap { max-height: 280px; overflow-y: auto; margin-top: 8px; }
   .strategies { margin-bottom: 9px; }
   .strategies legend { margin-bottom: 3px; }
   .fixed-row { margin-bottom: 10px; }
-  .odds { margin-bottom: 12px; }
+  .odds { margin-bottom: 12px; padding-top: 8px; padding-bottom: 8px; }
+  .odds details { margin-top: 4px; }
+  /* 위쪽 머리말·최근 추첨 카드·탭의 여백을 줄여 번호 뽑기 버튼을 위로 올린다. */
+  .app { padding-top: 12px; }
+  .app-header { margin-bottom: 10px; }
+  .app-header p { display: none; } /* 바로 아래 카드가 같은 회차와 날짜를 보여 준다. */
+  .card { padding: 12px 14px; }
+  .card-head, .latest-head { margin-bottom: 8px; }
+  .latest-row { margin-top: 8px; justify-content: space-between; column-gap: 10px; }
+  .draw-nav { margin-top: 9px; padding-top: 9px; gap: 6px; }
+  .draw-nav .field { padding-top: 5px; padding-bottom: 5px; }
+  .draw-nav .btn { padding-top: 6px; padding-bottom: 6px; }
+  .tabs { margin: 10px 0; }
+  /* 아래에 비율 숫자가 붙는 칩은 낮게 만든다. 숫자까지 한 덩어리로 눌리므로 누르는 높이는 그대로 넉넉하다. */
+  .chip-radio.noted span { padding-top: 4px; padding-bottom: 4px; }
+  .chip-radio small { margin-top: 2px; line-height: 1.25; }
 }
 /* 번호 제외 칩 6개를 한 줄에 놓는다. 남는 폭은 칩마다 똑같이 나눠 준다. 이보다 좁은 화면에서는 두 줄로 넘긴다. */
 @media (min-width: 350px) and (max-width: 420px) {
