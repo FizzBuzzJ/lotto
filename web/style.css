@@ -188,9 +188,9 @@ button { font: inherit; }
 .chips.even { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 420px; }
 .chips.even.seven { grid-template-columns: repeat(7, minmax(0, 1fr)); } /* 홀짝 비율 */
 .chips.even .chip-radio span { display: flex; justify-content: center; padding-left: 0; padding-right: 0; white-space: nowrap; }
-/* 칩 바로 아래에 같은 칸 배치로 붙이는 작은 숫자 (홀짝 비율별 역대 당첨 비율) */
-.chip-notes { margin-top: 3px; }
-.chip-notes small { text-align: center; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 칩 바로 아래에 붙이는 작은 숫자 (역대 회차 중 그 칩에 해당하는 비율). 칩과 숫자를 세로로 쌓는다. */
+.chip-radio.noted { display: inline-flex; flex-direction: column; }
+.chip-radio small { margin-top: 3px; text-align: center; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 좁은 화면에서는 숨기는 글자 (.chip-radio span 규칙에 걸리지 않게 span이 아닌 i를 쓴다).
    칩은 flex라서 조각마다 앞뒤 공백이 사라지므로, 조각들을 .plain 하나로 감싸서 넣는다. */
 .plain, .wide-only, .mid-only { font-style: normal; }

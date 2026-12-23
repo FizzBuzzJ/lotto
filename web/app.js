@@ -924,13 +924,18 @@
     // 역대 당첨번호 중 연속한 번호가 그 자릿수 이상 들어 있던 회차 수 (인덱스 = 자릿수)
     const runHistory = new Array(7).fill(0);
     for (const t of pastTickets) for (let run = longestRun(t); run >= 1; run--) runHistory[run]++;
-    /** 칩 바로 아래에 같은 칸 배치로 붙이는 줄: 역대 회차 중 그 칩에 해당하는 회차의 비율 */
-    const historyNotes = (choices, extraClass, countOf) => h("div", { class: `chips ${extraClass} chip-notes` }, choices.map((s) => {
-      const count = countOf(s);
+    // 번호 제외: 그 번호대가 하나라도 나온 회차 수. 역대 당첨번호 제외는 앞선 회차와 같은 조합이 다시 나온 회차 수.
+    const repeatedDraws = pastTickets.length - pastKeys.size;
+    const excludeHistory = (s) => {
+      const { range } = s.params || {};
+      return range ? draws.filter((d) => d.numbers.some((n) => n >= range[0] && n <= range[1])).length : repeatedDraws;
+    };
+    /** 칩 바로 아래에 붙이는 작은 숫자: 역대 회차 중 그 칩에 해당하는 회차의 비율 */
+    const historyNote = (count) => {
       const share = count / draws.length;
       return h("small", { title: `역대 ${nf.format(draws.length)}회 중 ${nf.format(count)}회`,
         text: !count ? "0%" : share < 0.001 ? percentText(share) : `${(share * 100).toFixed(1)}%` });
-    }));
+    };
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
     // 좁은 화면에서는 숨기는 글자 (칩과 설명이 한 줄에 들어가게)
@@ -1016,12 +1021,14 @@
       renderPickResults();
     }
 
-    const chips = (choices, extraClass) => h("div", { class: `chips${extraClass ? " " + extraClass : ""}` }, choices.map((s) => {
+    // countOf를 주면 칩마다 아래에 역대 비율을 붙인다. (칩과 한 덩어리라서 줄이 바뀌어도 칩 밑에 붙어 있다)
+    const chips = (choices, extraClass, countOf) => h("div", { class: `chips${extraClass ? " " + extraClass : ""}` }, choices.map((s) => {
       const box = h("input", { type: "checkbox", name: "strategy", value: s.name, "aria-label": s.label,
         onchange: () => toggle(s, box.checked) });
       boxes.set(s.name, box);
-      return h("label", { class: "chip-radio", title: s.description }, box,
-        h("span", null, chipLabel(s), s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null));
+      return h("label", { class: `chip-radio${countOf ? " noted" : ""}`, title: s.description }, box,
+        h("span", null, chipLabel(s), s.name === "unpopular" ? h("em", { class: "tag", text: "추천" }) : null),
+        countOf ? historyNote(countOf(s)) : null);
     }));
     const setCount = (delta) => {
       pickState.count = Math.max(1, Math.min(10, pickState.count + delta));
@@ -1037,17 +1044,16 @@
           chips(pickChoices),
           description),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "번호 제외 (여러 개 가능)" }),
-          chips(excludeChoices, "one-row")),
+          h("legend", { class: "small muted" }, "번호 제외 (", wideOnly("여러 개 가능 · "),
+            "아래", wideOnly(" 숫자"), "는 역대에 하나라도 나온 비율)"),
+          chips(excludeChoices, "one-row", excludeHistory)),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted" }, "연속 ", wideOnly("번호 "), "제외 (", wideOnly("몇 자리 이상부터, 하나만 · "),
             "아래", wideOnly(" 숫자"), "는 역대에 그 이상 나온 비율)"),
-          chips(runChoices, "even"),
-          historyNotes(runChoices, "even", (s) => runHistory[s.params.run])),
+          chips(runChoices, "even", (s) => runHistory[s.params.run])),
         h("fieldset", { class: "strategies" },
           h("legend", { class: "small muted", text: "홀짝 비율 (홀:짝, 하나만 · 아래 숫자는 역대 비율)" }),
-          chips(parityChoices, "even seven"),
-          historyNotes(parityChoices, "even seven", (s) => oddHistory[s.params.odd])),
+          chips(parityChoices, "even seven", (s) => oddHistory[s.params.odd])),
         // 번호 지정(접어 둠)과 겹침 옵션은 한 줄에 둔다. 번호 지정을 펼치면 옵션은 그 아래로 내려간다.
         h("div", { class: "fixed-row" },
           h("details", { class: "fixed-box" },
