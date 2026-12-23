@@ -918,6 +918,10 @@
     const excludeChoices = known.filter((s) => s.group === "exclude");
     const runChoices = known.filter((s) => s.group === "run");
     const parityChoices = known.filter((s) => s.group === "parity");
+    // 역대 당첨번호가 홀수 몇 개였는지 (인덱스 = 홀수 개수). 홀짝 칩 아래에 실제 비율로 보여 준다.
+    const oddHistory = new Array(7).fill(0);
+    for (const d of draws) oddHistory[oddCount(d.numbers)]++;
+    const oddShare = (s) => `${((oddHistory[s.params.odd] / draws.length) * 100).toFixed(1)}%`;
     const boxes = new Map();
     const description = h("p", { class: "strategy-desc" });
     // 좁은 화면에서는 숨기는 글자 (칩과 설명이 한 줄에 들어가게)
@@ -1030,8 +1034,10 @@
           h("legend", { class: "small muted", text: "연속 번호 제외 (몇 자리 이상부터, 하나만)" }),
           chips(runChoices, "even")),
         h("fieldset", { class: "strategies" },
-          h("legend", { class: "small muted", text: "홀짝 비율 (홀수:짝수, 하나만)" }),
-          chips(parityChoices, "even seven")),
+          h("legend", { class: "small muted", text: "홀짝 비율 (홀:짝, 하나만 · 아래 숫자는 역대 비율)" }),
+          chips(parityChoices, "even seven"),
+          h("div", { class: "chips even seven chip-notes" }, parityChoices.map((s) => h("small", {
+            title: `역대 ${nf.format(draws.length)}회 중 ${nf.format(oddHistory[s.params.odd])}회`, text: oddShare(s) })))),
         // 번호 지정(접어 둠)과 겹침 옵션은 한 줄에 둔다. 번호 지정을 펼치면 옵션은 그 아래로 내려간다.
         h("div", { class: "fixed-row" },
           h("details", { class: "fixed-box" },
