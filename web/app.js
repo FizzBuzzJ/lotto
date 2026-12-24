@@ -90,6 +90,26 @@
     }
     return best;
   }
+  /**
+   * 조합의 홀짝 비율과 연속 번호를 글자로 만든다. 번호 뽑기의 전략과 같은 기준(가장 긴 연속)으로 센다.
+   * 예: [3,4,5,20,21,40] -> { parity: "2:4", run: "3자리", detail: " (3·4·5, 20·21)" }
+   */
+  function shapeOf(numbers) {
+    const sorted = numbers.slice().sort((a, b) => a - b);
+    const runs = [];
+    for (let i = 0; i < sorted.length; i++) {
+      let end = i;
+      while (sorted[end + 1] === sorted[end] + 1) end++;
+      if (end > i) runs.push(sorted.slice(i, end + 1));
+      i = end;
+    }
+    const odd = oddCount(sorted);
+    return {
+      parity: `${odd}:${sorted.length - odd}`,
+      run: runs.length ? `${longestRun(sorted)}자리` : "없음",
+      detail: runs.length ? ` (${runs.map((run) => run.join("·")).join(", ")})` : "",
+    };
+  }
   function frequency(list) {
     const counts = new Array(46).fill(0);
     for (const d of list) for (const n of d.numbers) counts[n]++;
@@ -696,6 +716,8 @@
   // ---- 머리말, 당첨번호 조회 --------------------------------------------------
   function renderHeader() {
     $("#data-note").textContent = `${last.round}회(${last.date})까지의 당첨 결과 ${nf.format(draws.length)}회차 기준`;
+    // 버전은 배포할 때 Actions가 version.js에 적는다. 로컬에서는 비어 있어 표시하지 않는다.
+    $("#app-version").textContent = window.APP_VERSION || "";
 
     // 다음 추첨일이 하루 넘게 지났는데 데이터가 그대로면 갱신이 필요하다는 뜻이다.
     if (Date.now() > nextDrawDate.getTime() + 86400000 * 1.5) {
@@ -746,19 +768,11 @@
       title.textContent = `${draw.round}회 당첨번호`;
       date.textContent = `${drawn.getFullYear()}년 ${formatDate(drawn)} 추첨`;
       mount(balls, ballRow(draw.numbers, draw.bonus));
-      // 홀짝 비율과 연속 번호. 번호 뽑기의 전략과 같은 기준(보너스 제외, 가장 긴 연속)으로 센다.
-      const odd = draw.numbers.filter((n) => n % 2).length;
-      const runs = [];
-      for (let i = 0; i < draw.numbers.length; i++) {
-        let end = i;
-        while (draw.numbers[end + 1] === draw.numbers[end] + 1) end++;
-        if (end > i) runs.push(draw.numbers.slice(i, end + 1));
-        i = end;
-      }
+      // 홀짝 비율과 연속 번호 (보너스 제외).
+      const shape = shapeOf(draw.numbers);
       mount(stats,
-        h("span", null, "홀짝 ", h("b", { text: `${odd}:${6 - odd}` })),
-        h("span", null, "연속 ", h("b", { text: runs.length ? `${longestRun(draw.numbers)}자리` : "없음" }),
-          runs.length ? ` (${runs.map((run) => run.join("·")).join(", ")})` : null));
+        h("span", null, "홀짝 ", h("b", { text: shape.parity })),
+        h("span", null, "연속 ", h("b", { text: shape.run }), shape.detail));
       prize.textContent = draw.firstWinners > 0
         ? `1등 ${nf.format(draw.firstWinners)}명, 1인당 ${formatWon(draw.amounts[0])}`
         : "1등 당첨자 없음";
@@ -1414,11 +1428,16 @@
       balls = ballRow(item.numbers);
       resultText = "추첨 대기";
     }
+    const shape = shapeOf(item.numbers);
     return h("div", { class: "ticket" },
       balls,
       h("div", { class: "info" },
         h("span", { class: `result${isWin ? " win" : ""}`, text: resultText }),
-        source ? ` · ${source}` : ""),
+        source ? ` · ${source}` : "",
+        // 홀짝 비율과 연속 번호. 줄이 넘어가도 항목 가운데에서 끊기지 않게 묶는다.
+        h("span", { class: "shape" },
+          h("span", null, "홀짝 ", h("b", { text: shape.parity })),
+          h("span", null, "연속 ", h("b", { text: shape.run }), shape.detail))),
       h("button", {
         class: "btn ghost", type: "button", "aria-label": "이 번호 삭제",
         onclick() {

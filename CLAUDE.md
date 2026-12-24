@@ -19,6 +19,7 @@
 
 ## 배포
 - `main`에 푸시하면 Actions가 `web/`을 GitHub Pages(https://fizzbuzzj.github.io/lotto/)에 배포한다. 약 1분.
+- 제목 옆 버전(`v연.월.일.시분`)은 배포 때 Actions가 마지막 커밋 시각(KST)으로 `web/version.js`를 덮어써서 만든다. 저장소의 `version.js`는 빈 값으로 둔다.
 - CI가 매주 토 21:30, 일 09:00(KST)에 데이터 커밋을 푸시한다. 작업 전 `git pull --ff-only`.
 - 저장소는 공개 상태여야 한다 (비공개면 Pages와 무료 Actions가 안 된다).
 

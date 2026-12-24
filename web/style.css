@@ -64,6 +64,9 @@ body {
   padding: 20px 16px calc(32px + env(safe-area-inset-bottom));
 }
 h1 { font-size: 20px; margin: 0; }
+/* 제목 옆의 버전(마지막 업데이트 시각). 자리가 모자라면 제목 아래로 내려간다. */
+.app-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.app-version { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 h2 { font-size: 17px; margin: 0 0 2px; }
 h3 { font-size: 14px; margin: 18px 0 8px; }
 p { margin: 0 0 8px; }
@@ -244,7 +247,11 @@ button { font: inherit; }
 .ticket .balls { grid-column: 1; grid-row: 1; }
 .ticket .info { grid-column: 1; grid-row: 2; min-width: 0; font-size: 13px; color: var(--text-2); }
 .ticket > button { grid-column: 2; grid-row: 1 / span 2; }
-.ticket .info strong { color: var(--text); }
+.ticket .info strong, .ticket .shape b { color: var(--text); }
+/* 내 번호의 홀짝·연속. 채점 결과 뒤에 이어 붙고, 줄이 넘어가면 항목 단위로 내려간다. */
+.ticket .shape { font-variant-numeric: tabular-nums; }
+.ticket .shape > span { white-space: nowrap; }
+.ticket .shape > span::before { content: " · "; white-space: pre; }
 .ticket .result { font-weight: 700; color: var(--text); }
 .ticket .result.win { color: var(--good-ink); }
 .sync { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }

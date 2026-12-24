@@ -12,7 +12,10 @@
 <body>
   <div class="app">
     <header class="app-header">
-      <h1>로또 6/45 번호 도우미</h1>
+      <div class="app-title">
+        <h1>로또 6/45 번호 도우미</h1>
+        <span id="app-version" class="app-version" title="마지막 업데이트 (한국 시간, 연.월.일.시분)"></span>
+      </div>
       <p id="data-note" class="muted"></p>
     </header>
 
@@ -43,6 +46,7 @@
   </div>
 
   <noscript><p style="padding:16px">이 페이지는 자바스크립트가 필요합니다.</p></noscript>
+  <script src="version.js"></script>
   <script src="data.js"></script>
   <script src="firebase-config.js"></script>
   <script src="app.js"></script>
