@@ -113,6 +113,11 @@ p { margin: 0 0 8px; }
 /* ---- 최근 추첨 ---- */
 .latest-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .latest-head strong { font-size: 16px; }
+/* 공 옆의 홀짝 비율·연속 번호. 자리가 모자라면 공 아래로 내려간다. */
+.latest-balls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.latest-stats { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; font-size: 13px; color: var(--text-2); }
+.latest-stats span { padding: 2px 9px; border-radius: 999px; background: var(--surface-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.latest-stats b { color: var(--text); }
 .latest-prize { margin: 0; font-size: 13px; color: var(--text-2); }
 /* 당첨금 한 줄과 접어 둔 등수별 표를 한 줄에 둔다. 표를 펼치면 아래 줄을 다 쓴다. */
 .latest-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 10px; }

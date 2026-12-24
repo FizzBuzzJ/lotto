@@ -716,6 +716,7 @@
     const title = h("strong");
     const date = h("span", { class: "muted small" });
     const balls = h("div");
+    const stats = h("p", { class: "latest-stats", title: "보너스 번호는 세지 않습니다" });
     const prize = h("p", { class: "latest-prize" });
     const prizeTable = h("div");
     const error = h("p", { class: "notice error", role: "alert", hidden: true });
@@ -745,6 +746,19 @@
       title.textContent = `${draw.round}회 당첨번호`;
       date.textContent = `${drawn.getFullYear()}년 ${formatDate(drawn)} 추첨`;
       mount(balls, ballRow(draw.numbers, draw.bonus));
+      // 홀짝 비율과 연속 번호. 번호 뽑기의 전략과 같은 기준(보너스 제외, 가장 긴 연속)으로 센다.
+      const odd = draw.numbers.filter((n) => n % 2).length;
+      const runs = [];
+      for (let i = 0; i < draw.numbers.length; i++) {
+        let end = i;
+        while (draw.numbers[end + 1] === draw.numbers[end] + 1) end++;
+        if (end > i) runs.push(draw.numbers.slice(i, end + 1));
+        i = end;
+      }
+      mount(stats,
+        h("span", null, "홀짝 ", h("b", { text: `${odd}:${6 - odd}` })),
+        h("span", null, "연속 ", h("b", { text: runs.length ? `${longestRun(draw.numbers)}자리` : "없음" }),
+          runs.length ? ` (${runs.map((run) => run.join("·")).join(", ")})` : null));
       prize.textContent = draw.firstWinners > 0
         ? `1등 ${nf.format(draw.firstWinners)}명, 1인당 ${formatWon(draw.amounts[0])}`
         : "1등 당첨자 없음";
@@ -777,7 +791,8 @@
 
     mount($("#latest"),
       h("div", { class: "latest-head" }, title, date),
-      balls,
+      // 넓은 화면에서는 공 옆에, 좁은 화면에서는 공 아래 한 줄로 내려간다.
+      h("div", { class: "latest-balls" }, balls, stats),
       // 당첨금 한 줄과 접어 둔 표를 한 줄에 둔다. 표를 펼치면 아래 줄을 다 쓴다.
       h("div", { class: "latest-row" }, prize,
         h("details", null, h("summary", { text: "등수별 당첨금" }), prizeTable)),
