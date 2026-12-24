@@ -832,17 +832,18 @@
     const saved = store.has(round, numbers);
     return h("div", { class: "ticket" },
       ballRow(numbers),
-      h("div", { class: "info" },
-        // 좁은 화면에서는 한 줄에 들어가도록 합, '지수', 연속된 번호(바로 위 공에서 보인다)를 숨긴다.
-        // 항목 가운데에서는 줄이 끊기지 않는다.
-        h("i", { class: "wide-only", text: `합 ${sum(numbers)} · ` }),
+      // 항목 사이의 구분점은 CSS가 그린다. 줄이 넘어가면 항목 단위로 내려가고, 줄 첫머리의 점은 가려진다.
+      h("div", { class: "info clip" }, h("div", { class: "facts" },
+        // 좁은 화면에서는 줄 수를 줄이려고 합과 '지수'를 숨긴다.
+        h("i", { class: "wide-only", text: `합 ${sum(numbers)}` }),
         // 홀짝 비율과 연속 번호. 내 번호·당첨번호 카드와 같은 표기를 쓴다.
-        h("span", { class: "nowrap" }, "홀짝 ", h("b", { text: shape.parity })), " · ",
-        h("span", { class: "nowrap" }, "연속 ", h("b", { text: shape.run }),
-          shape.detail ? h("i", { class: "wide-only", text: shape.detail }) : null), " · ",
-        h("span", { class: "nowrap" }, "겹침", h("i", { class: "wide-only", text: " 지수" }), " ",
+        h("span", null, "홀짝 ", h("b", { text: shape.parity })),
+        h("span", null, "연속 ", h("b", { text: shape.run }), shape.detail),
+        h("span", null, "겹침", h("i", { class: "wide-only", text: " 지수" }), " ",
           h("strong", { text: crowd.toFixed(2) })),
-        crowd >= 1.3 ? [" ", h("span", { class: "tag warn", text: "⚠ 남들과 겹치기 쉬움" })] : null),
+        crowd >= 1.3
+          ? h("span", { class: "no-dot" }, h("span", { class: "tag warn", text: "⚠ 남들과 겹치기 쉬움" }))
+          : null)),
       h("button", {
         class: `btn${saved ? " on" : ""}`, type: "button", "aria-pressed": String(saved),
         onclick() {

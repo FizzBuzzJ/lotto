@@ -250,7 +250,14 @@ button { font: inherit; }
 .ticket .info strong, .ticket .info b { color: var(--text); }
 /* 내 번호의 홀짝·연속. 채점 결과 뒤에 이어 붙고, 줄이 넘어가면 항목 단위로 내려간다. */
 .ticket .shape { font-variant-numeric: tabular-nums; }
-.ticket .shape > span, .ticket .info .nowrap { white-space: nowrap; }
+.ticket .shape > span { white-space: nowrap; }
+/* 번호 뽑기 결과의 항목들. 구분점은 항목 왼쪽 여백에 그리고, 줄 첫머리의 점은 왼쪽으로 밀어 가린다. */
+.ticket .info.clip { overflow: hidden; }
+.ticket .facts { display: flex; flex-wrap: wrap; align-items: baseline; margin-left: -13px; font-variant-numeric: tabular-nums; }
+.ticket .facts > * { position: relative; padding-left: 13px; white-space: nowrap; }
+.ticket .facts > *::before { content: "·"; position: absolute; left: 0; width: 13px; text-align: center; }
+.ticket .facts > .no-dot { padding-left: 19px; }
+.ticket .facts > .no-dot::before { content: none; }
 .ticket .shape > span::before { content: " · "; white-space: pre; }
 .ticket .result { font-weight: 700; color: var(--text); }
 .ticket .result.win { color: var(--good-ink); }
