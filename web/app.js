@@ -1543,7 +1543,19 @@
     const meterMax = Math.max(...oddDist.map((c) => c / n), ...[0, 1, 2, 3, 4, 5, 6].map(oddTheory)) * 1.1;
 
     const sums = list.map((d) => sum(d.numbers)).sort((a, b) => a - b);
-    const withRun = list.filter((d) => longestRun(d.numbers) >= 2).length;
+
+    // 가장 긴 연속 길이별 회차 수(1 = 연속 없음)와, 무작위일 때의 이론값(814만 조합을 정확히 센 값).
+    const runDist = new Array(7).fill(0);
+    for (const d of list) runDist[longestRun(d.numbers)]++;
+    const everyNumber = new Array(46).fill(true), noNumber = new Array(46).fill(false);
+    const runUpTo = [0, 1, 2, 3, 4, 5, 6].map((k) => (k ? countCombos(everyNumber, noNumber, k, false) : 0));
+    const runTheory = (k) => (runUpTo[k] - runUpTo[k - 1]) / runUpTo[6];
+    const RUN_LENGTHS = [1, 2, 3, 4, 5, 6];
+    const runLabel = (k) => (k === 1 ? "없음" : `${k}자리`);
+    const runMax = Math.max(...RUN_LENGTHS.map((k) => Math.max(runDist[k] / n, runTheory(k)))) * 1.1;
+    const runOrMore = (k) => sum(runDist.slice(k)); // k자리 이상 이어진 회차 수
+    // 0.1%보다 작은 값(5자리 이론 0.02% 등)은 0.0%로 뭉개지지 않게 한 자리 더 보여 준다.
+    const percent1 = (share) => `${(share * 100).toFixed(share > 0 && share < 0.001 ? 2 : 1)}%`;
 
     const chi = chiSquare(list);
     const verdict = chi.p >= 0.05
@@ -1600,15 +1612,35 @@
           oddDist.map((count, k) => [`${k}개`, `${count}회`, `${((count / n) * 100).toFixed(1)}%`, `${(oddTheory(k) * 100).toFixed(1)}%`]))),
 
       h("div", { class: "card" },
-        h("h2", { text: "번호 합계와 연속번호" }),
+        h("h2", { text: "연속 번호" }),
+        h("p", { class: "sub", text: "당첨번호 6개에서 가장 길게 이어진 번호의 자릿수별 비율 (보너스 제외)" }),
+        h("div", { class: "legend" },
+          h("span", null, h("i", { style: "background:var(--series)" }), "실제 비율"),
+          h("span", null, h("i", { class: "mark-line" }), "무작위일 때의 이론값")),
+        h("div", { class: "meters" }, RUN_LENGTHS.map((k) => {
+          const share = runDist[k] / n;
+          return h("div", { class: "meter", title: `실제 ${percent1(share)}, 이론 ${percent1(runTheory(k))}` },
+            h("span", { text: runLabel(k) }),
+            h("span", { class: "track" },
+              h("span", { class: "fill", style: `width:${(share / runMax) * 100}%` }),
+              h("span", { class: "theory", style: `left:${(runTheory(k) / runMax) * 100}%` })),
+            h("span", { class: "value", text: percent1(share) }));
+        })),
+        h("p", { class: "muted small", style: "margin:10px 0 0",
+          text: `연속 번호가 하나라도 있는 회차는 ${percent1(runOrMore(2) / n)}입니다 (이론 ${percent1(1 - runTheory(1))}).` }),
+        // '그 이상'은 그 자릿수 이상 이어진 회차의 실제 비율 (번호 뽑기의 연속 제외 칩 아래 숫자와 같다).
+        tableDetails(["연속 길이", "회차 수", "실제", "이론", "그 이상"],
+          RUN_LENGTHS.map((k) => [runLabel(k), `${runDist[k]}회`, percent1(runDist[k] / n), percent1(runTheory(k)),
+            k === 1 ? "–" : percent1(runOrMore(k) / n)]))),
+
+      h("div", { class: "card" },
+        h("h2", { text: "번호 합계" }),
         h("p", { class: "sub", text: "당첨번호 6개를 더한 값" }),
         h("div", { class: "tiles" },
           h("div", { class: "tile" }, h("div", { class: "k", text: "평균" }), h("div", { class: "v", text: (sum(sums) / n).toFixed(1) })),
           h("div", { class: "tile" }, h("div", { class: "k", text: "중앙값" }), h("div", { class: "v", text: percentile(sums, 0.5).toFixed(0) })),
           h("div", { class: "tile" }, h("div", { class: "k", text: "가운데 80% 구간" }),
-            h("div", { class: "v", text: `${percentile(sums, 0.1).toFixed(0)}–${percentile(sums, 0.9).toFixed(0)}` })),
-          h("div", { class: "tile" }, h("div", { class: "k", text: "연속번호 포함 회차" }),
-            h("div", { class: "v", text: `${((withRun / n) * 100).toFixed(1)}%` })))));
+            h("div", { class: "v", text: `${percentile(sums, 0.1).toFixed(0)}–${percentile(sums, 0.9).toFixed(0)}` })))));
   }
 
   // ---- 전략 검증 --------------------------------------------------------------
