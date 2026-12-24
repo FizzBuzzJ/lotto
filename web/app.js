@@ -110,6 +110,14 @@
       detail: runs.length ? ` (${runs.map((run) => run.join("·")).join(", ")})` : "",
     };
   }
+  /** 당첨번호 옆에 붙이는 홀짝·연속 표시 두 개. `.latest-stats` 안에 넣는다. */
+  function shapePills(numbers) {
+    const shape = shapeOf(numbers);
+    return [
+      h("span", null, "홀짝 ", h("b", { text: shape.parity })),
+      h("span", null, "연속 ", h("b", { text: shape.run }), shape.detail),
+    ];
+  }
   function frequency(list) {
     const counts = new Array(46).fill(0);
     for (const d of list) for (const n of d.numbers) counts[n]++;
@@ -769,10 +777,7 @@
       date.textContent = `${drawn.getFullYear()}년 ${formatDate(drawn)} 추첨`;
       mount(balls, ballRow(draw.numbers, draw.bonus));
       // 홀짝 비율과 연속 번호 (보너스 제외).
-      const shape = shapeOf(draw.numbers);
-      mount(stats,
-        h("span", null, "홀짝 ", h("b", { text: shape.parity })),
-        h("span", null, "연속 ", h("b", { text: shape.run }), shape.detail));
+      mount(stats, shapePills(draw.numbers));
       prize.textContent = draw.firstWinners > 0
         ? `1등 ${nf.format(draw.firstWinners)}명, 1인당 ${formatWon(draw.amounts[0])}`
         : "1등 당첨자 없음";
@@ -1484,7 +1489,9 @@
             }, "이 회차 모두 삭제")),
           draw
             ? [h("p", { class: "sub", text: `${formatDate(parseDate(draw.date))} 추첨 · 당첨번호` }),
-               h("div", { class: "group-win" }, ballRow(draw.numbers, draw.bonus))]
+               // 맨 위 당첨번호 카드와 같이, 넓으면 공 옆에 좁으면 공 아래에 홀짝·연속을 붙인다.
+               h("div", { class: "group-win latest-balls" }, ballRow(draw.numbers, draw.bonus),
+                 h("p", { class: "latest-stats", title: "보너스 번호는 세지 않습니다" }, shapePills(draw.numbers)))]
             : h("p", { class: "sub", text: round === nextRound ? `${formatDate(nextDrawDate)} 추첨 예정` : "추첨 결과가 아직 반영되지 않았습니다" }),
           items.map((item) => savedTicketRow(item, draw)));
       }),
