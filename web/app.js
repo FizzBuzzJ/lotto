@@ -1557,6 +1557,21 @@
     // 0.1%보다 작은 값(5자리 이론 0.02% 등)은 0.0%로 뭉개지지 않게 한 자리 더 보여 준다.
     const percent1 = (share) => `${(share * 100).toFixed(share > 0 && share < 0.001 ? 2 : 1)}%`;
 
+    // 번호대별: 나온 번호(회차당 6개, 보너스 제외) 중 그 번호대의 비율과, 그 번호대가 하나라도 나온 회차 수.
+    // 번호대는 번호 제외 전략과 같은 구간을 쓴다. 이론값은 번호대에 든 번호 개수로 정해진다.
+    const bands = DATA.strategies.filter((s) => s.params && s.params.range).map((s) => {
+      const [low, high] = s.params.range;
+      const size = high - low + 1;
+      const inBand = (num) => num >= low && num <= high;
+      return {
+        label: `${low}~${high}`,
+        count: sum(counts.slice(low, high + 1)),
+        theory: size / 45,
+        seen: list.filter((d) => d.numbers.some(inBand)).length,
+      };
+    });
+    const bandMax = Math.max(...bands.map((b) => Math.max(b.count / (n * 6), b.theory))) * 1.1;
+
     const chi = chiSquare(list);
     const verdict = chi.p >= 0.05
       ? "번호별 출현 횟수의 차이는 무작위 추첨에서 흔히 나오는 수준입니다. 많이 나온 번호가 앞으로도 더 잘 나온다는 근거는 데이터에 없습니다."
@@ -1632,6 +1647,28 @@
         tableDetails(["연속 길이", "회차 수", "실제", "이론", "그 이상"],
           RUN_LENGTHS.map((k) => [runLabel(k), `${runDist[k]}회`, percent1(runDist[k] / n), percent1(runTheory(k)),
             k === 1 ? "–" : percent1(runOrMore(k) / n)]))),
+
+      h("div", { class: "card" },
+        h("h2", { text: "번호대별 비율" }),
+        h("p", { class: "sub", text: "나온 당첨번호 가운데 각 번호대가 차지한 비율 (보너스 제외)" }),
+        h("div", { class: "legend" },
+          h("span", null, h("i", { style: "background:var(--series)" }), "실제 비율"),
+          h("span", null, h("i", { class: "mark-line" }), "무작위일 때의 이론값")),
+        h("div", { class: "meters" }, bands.map((band) => {
+          const share = band.count / (n * 6);
+          return h("div", { class: "meter", title: `실제 ${percent1(share)}, 이론 ${percent1(band.theory)}` },
+            h("span", { text: band.label }),
+            h("span", { class: "track" },
+              h("span", { class: "fill", style: `width:${(share / bandMax) * 100}%` }),
+              h("span", { class: "theory", style: `left:${(band.theory / bandMax) * 100}%` })),
+            h("span", { class: "value", text: percent1(share) }));
+        })),
+        h("p", { class: "muted small", style: "margin:10px 0 0",
+          text: "번호대마다 번호 개수가 달라(1~9는 9개, 40~45는 6개) 이론값도 다릅니다. 표의 '나온 회차'는 그 번호대가 하나라도 나온 회차의 비율입니다." }),
+        // '나온 회차'는 번호 뽑기의 번호 제외 칩 아래 숫자와 같다.
+        tableDetails(["번호대", "횟수", "실제", "이론", "나온 회차"],
+          bands.map((band) => [band.label, `${nf.format(band.count)}회`, percent1(band.count / (n * 6)), percent1(band.theory),
+            percent1(band.seen / n)]))),
 
       h("div", { class: "card" },
         h("h2", { text: "번호 합계" }),
