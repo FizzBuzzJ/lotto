@@ -828,12 +828,20 @@
 
   function ticketRow(numbers, round, strategyName, onChange) {
     const crowd = crowdIndex(numbers);
-    const odd = oddCount(numbers);
+    const shape = shapeOf(numbers);
     const saved = store.has(round, numbers);
     return h("div", { class: "ticket" },
       ballRow(numbers),
       h("div", { class: "info" },
-        `합 ${sum(numbers)} · 홀${odd} 짝${6 - odd} · 겹침 지수 `, h("strong", { text: crowd.toFixed(2) }),
+        // 좁은 화면에서는 한 줄에 들어가도록 합, '지수', 연속된 번호(바로 위 공에서 보인다)를 숨긴다.
+        // 항목 가운데에서는 줄이 끊기지 않는다.
+        h("i", { class: "wide-only", text: `합 ${sum(numbers)} · ` }),
+        // 홀짝 비율과 연속 번호. 내 번호·당첨번호 카드와 같은 표기를 쓴다.
+        h("span", { class: "nowrap" }, "홀짝 ", h("b", { text: shape.parity })), " · ",
+        h("span", { class: "nowrap" }, "연속 ", h("b", { text: shape.run }),
+          shape.detail ? h("i", { class: "wide-only", text: shape.detail }) : null), " · ",
+        h("span", { class: "nowrap" }, "겹침", h("i", { class: "wide-only", text: " 지수" }), " ",
+          h("strong", { text: crowd.toFixed(2) })),
         crowd >= 1.3 ? [" ", h("span", { class: "tag warn", text: "⚠ 남들과 겹치기 쉬움" })] : null),
       h("button", {
         class: `btn${saved ? " on" : ""}`, type: "button", "aria-pressed": String(saved),
@@ -1372,10 +1380,10 @@
       if (!numbers.length) {
         mount(summary, h("p", { class: "muted small", text: "번호 6개를 골라 주세요." }));
       } else {
-        const odd = oddCount(numbers);
+        const shape = shapeOf(numbers);
         mount(summary, ballRow(numbers),
           h("p", { class: "muted small", text: full
-            ? `합 ${sum(numbers)} · 홀${odd} 짝${6 - odd} · 겹침 지수 ${crowdIndex(numbers).toFixed(2)}`
+            ? `합 ${sum(numbers)} · 홀짝 ${shape.parity} · 연속 ${shape.run}${shape.detail} · 겹침 지수 ${crowdIndex(numbers).toFixed(2)}`
             : `${numbers.length}개 선택 · ${6 - numbers.length}개 더 골라 주세요.` }));
       }
       clearButton.disabled = !numbers.length;

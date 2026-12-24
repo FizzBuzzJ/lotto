@@ -247,10 +247,10 @@ button { font: inherit; }
 .ticket .balls { grid-column: 1; grid-row: 1; }
 .ticket .info { grid-column: 1; grid-row: 2; min-width: 0; font-size: 13px; color: var(--text-2); }
 .ticket > button { grid-column: 2; grid-row: 1 / span 2; }
-.ticket .info strong, .ticket .shape b { color: var(--text); }
+.ticket .info strong, .ticket .info b { color: var(--text); }
 /* 내 번호의 홀짝·연속. 채점 결과 뒤에 이어 붙고, 줄이 넘어가면 항목 단위로 내려간다. */
 .ticket .shape { font-variant-numeric: tabular-nums; }
-.ticket .shape > span { white-space: nowrap; }
+.ticket .shape > span, .ticket .info .nowrap { white-space: nowrap; }
 .ticket .shape > span::before { content: " · "; white-space: pre; }
 .ticket .result { font-weight: 700; color: var(--text); }
 .ticket .result.win { color: var(--good-ink); }
